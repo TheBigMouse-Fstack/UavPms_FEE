@@ -5,6 +5,9 @@ import { environment } from '../../../../environments/environment';
 import { unwrapApiData } from '../../../models/api.models';
 import { asRecord, readArray, readBoolean, readNumber, readOptionalString, readString } from '../../../shared/utils';
 import {
+  MissionReport,
+  MissionReportCreateRequest,
+  ReportMissionOptionsPage,
   RegionOption,
   REPORT_STATUS_LABELS,
   REPORT_TYPE_LABELS,
@@ -27,6 +30,48 @@ export class ReportsApi {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = `${environment.apiBaseUrl}/reports`;
   private readonly regionsUrl = `${environment.apiBaseUrl}/regions`;
+
+  listMissionOptions(search: string, page: number): Observable<ReportMissionOptionsPage> {
+    const params = new HttpParams().set('page', page).set('pageSize', 50).set('search', search.trim());
+    return this.http.get<unknown>(`${environment.apiBaseUrl}/missions`, { params }).pipe(
+      map((response) => {
+        const data = asRecord(unwrapApiData(response));
+        if (!data || !Array.isArray(data['items'])) {
+          throw new Error('Danh sách nhiệm vụ từ máy chủ không hợp lệ.');
+        }
+        const pagination = asRecord(data['pagination']);
+        const items = readArray(data['items']).map((item) => {
+          const mission = asRecord(item);
+          const id = readString(mission, 'id');
+          if (!id) throw new Error('Danh sách nhiệm vụ thiếu mã định danh.');
+          return {
+            id,
+            missionCode: readString(mission, 'missionCode'),
+            title: readString(mission, 'title'),
+            plannedStart: readOptionalString(mission, 'plannedStart'),
+            plannedEnd: readOptionalString(mission, 'plannedEnd'),
+          };
+        });
+        return {
+          items,
+          page: readNumber(pagination, 'page', page),
+          totalPages: readNumber(pagination, 'totalPages', 1),
+        };
+      }),
+    );
+  }
+
+  createMissionReport(request: MissionReportCreateRequest): Observable<ReportDetail> {
+    return this.http.post<unknown>(`${this.baseUrl}/missions`, request).pipe(
+      map((response) => {
+        const data = unwrapApiData(response);
+        if (!readString(asRecord(data), 'id')) {
+          throw new Error('Máy chủ chưa trả mã báo cáo vừa tạo.');
+        }
+        return normalizeReportDetail(data);
+      }),
+    );
+  }
 
   listReports(filters: ReportFilterParams = {}): Observable<ReportListResult> {
     const page = filters.page ?? 1;
@@ -57,6 +102,16 @@ export class ReportsApi {
     return this.http
       .get<unknown>(`${this.baseUrl}/${encodeURIComponent(id)}`)
       .pipe(map((response) => normalizeReportDetail(unwrapApiData(response))));
+  }
+
+  getMissionReport(missionId: string): Observable<MissionReport> {
+    return this.http.get<unknown>(`${this.baseUrl}/missions/${encodeURIComponent(missionId)}`).pipe(
+      map((response) => normalizeMissionReport(unwrapApiData(response))),
+    );
+  }
+
+  downloadMissionReport(missionId: string, format: ReportFileFormat): Observable<ReportFile> {
+    return this.downloadFile(`${this.baseUrl}/missions/${encodeURIComponent(missionId)}/download`, format);
   }
 
   createReport(request: ReportCreateRequest): Observable<ReportDetail> {
@@ -90,13 +145,20 @@ export class ReportsApi {
    * (approved reports with a snapshot are generated from the snapshot).
    */
   downloadReportFile(id: string, format: ReportFileFormat): Observable<ReportFile> {
+    return this.downloadFile(`${this.baseUrl}/${encodeURIComponent(id)}/download`, format);
+  }
+
+  private downloadFile(url: string, format: ReportFileFormat): Observable<ReportFile> {
     const params = new HttpParams().set('format', format);
     return this.http
-      .get(`${this.baseUrl}/${encodeURIComponent(id)}/download`, { params, responseType: 'blob', observe: 'response' })
-      .pipe(map((response: HttpResponse<Blob>) => ({
-        blob: response.body ?? new Blob(),
-        fileName: fileNameFromDisposition(response.headers.get('Content-Disposition')),
-      })));
+      .get(url, { params, responseType: 'blob', observe: 'response' })
+      .pipe(map((response: HttpResponse<Blob>) => {
+        if (!response.body?.size) throw new Error('Máy chủ trả tệp báo cáo rỗng.');
+        return {
+          blob: response.body,
+          fileName: fileNameFromDisposition(response.headers.get('Content-Disposition')),
+        };
+      }));
   }
 
   submitReport(id: string): Observable<unknown> {
@@ -124,11 +186,41 @@ export class ReportsApi {
   }
 }
 
+function normalizeMissionReport(response: unknown): MissionReport {
+  const record = asRecord(response);
+  const missionCode = readString(record, 'missionCode');
+  const sections = record?.['sections'];
+  if (!missionCode || !Array.isArray(sections) || !sections.length) {
+    throw new Error('Máy chủ chưa trả đủ hồ sơ báo cáo nhiệm vụ.');
+  }
+  return {
+    missionCode,
+    title: readString(record, 'title'),
+    findingStatus: readOptionalString(record, 'findingStatus'),
+    sections: sections.map((section: unknown) => {
+      const group = asRecord(section);
+      const title = readString(group, 'title');
+      const entries = group?.['entries'];
+      if (!title || !Array.isArray(entries)) throw new Error('Máy chủ trả mục báo cáo không hợp lệ.');
+      return {
+        title,
+        entries: entries.map((entry: unknown) => {
+          const row = asRecord(entry);
+          const label = readString(row, 'label');
+          if (!label) throw new Error('Máy chủ trả trường báo cáo không hợp lệ.');
+          return { label, value: readOptionalString(row, 'value') };
+        }),
+      };
+    }),
+  };
+}
+
 // ---------------- Normalization ----------------
 
 const toType = (value: string): ReportType => {
   const type = value.toLowerCase();
-  return type in REPORT_TYPE_LABELS ? (type as ReportType) : 'defect';
+  if (type === 'missionreport') return 'mission';
+  return type;
 };
 
 const toStatus = (value: string): ReportStatus => {
@@ -161,7 +253,7 @@ export function normalizeReportItem(value: unknown): ReportItem {
     code: readString(r, 'code'),
     title: readString(r, 'title'),
     type,
-    typeName: REPORT_TYPE_LABELS[type],
+    typeName: REPORT_TYPE_LABELS[type] ?? (type || 'Thiếu loại báo cáo'),
     status,
     statusName: REPORT_STATUS_LABELS[status],
     createdAt: readString(r, 'createdAt'),

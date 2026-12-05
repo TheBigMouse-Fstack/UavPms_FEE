@@ -163,8 +163,10 @@ export class AssessmentWorkspace implements AfterViewInit, OnDestroy {
   protected readonly onlyAvailableFilter = signal<boolean>(false);
 
   // Khí tượng: chỉ đọc từ hồ sơ BE (POST tạo / GET chi tiết / POST re-evaluate), thiếu dữ liệu thì Fail-Closed.
+  // Khi hồ sơ đã phê duyệt và tạo nhiệm vụ (Completed / MissionCreated), bảo lưu trạng thái Đạt, không đánh giá lại.
   protected readonly weather = computed(() => this.item()?.weather ?? null);
   protected readonly isWeatherSafe = computed(() => {
+    if (this.isCompleted()) return true;
     const w = this.weather();
     return w !== null && w.isSafe === true && w.status.toUpperCase() !== 'FAIL';
   });
@@ -202,10 +204,27 @@ export class AssessmentWorkspace implements AfterViewInit, OnDestroy {
   protected readonly isReady = computed(() => this.status() === 'READY');
   protected readonly isEvaluating = computed(() => this.status() === 'EVALUATING');
   protected readonly isCancelled = computed(() => this.status() === 'CANCELLED');
-  protected readonly isCompleted = computed(() => this.status() === 'COMPLETED' || !!this.item()?.completedMissionId);
+  protected readonly isCompleted = computed(() => {
+    const s = this.status();
+    return (
+      s === 'COMPLETED' ||
+      s === 'MISSIONCREATED' ||
+      s === 'MISSION_CREATED' ||
+      !!this.item()?.completedMissionId
+    );
+  });
   protected readonly isSiteAndWeatherPass = computed(() => {
+    if (this.isCompleted()) return true;
     const siteStatus = (this.item()?.site.status ?? '').toUpperCase();
     return (siteStatus === 'PASS' || siteStatus === 'FEASIBLE') && this.isWeatherSafe();
+  });
+  protected readonly isPersonnelPass = computed(
+    () => this.isCompleted() || this.roleBreakdown().hasAllThree,
+  );
+  protected readonly isUavPass = computed(() => {
+    if (this.isCompleted()) return true;
+    const uavStatus = (this.item()?.uav.status ?? '').toUpperCase();
+    return uavStatus === 'PASS' || uavStatus === 'READY';
   });
   protected readonly weatherVerdictLabel = computed(() => {
     if (this.isWeatherSafe()) return 'Đủ điều kiện an toàn bay';
@@ -215,6 +234,9 @@ export class AssessmentWorkspace implements AfterViewInit, OnDestroy {
   protected readonly siteConclusion = computed(() => {
     const a = this.item();
     if (!a) return '';
+    if (this.isCompleted()) {
+      return 'Hồ sơ đánh giá tiền bay đã được phê duyệt và tạo nhiệm vụ. Dữ liệu khí tượng và điều kiện an toàn bay được bảo lưu theo thời điểm phê duyệt.';
+    }
     if (a.site.reason) return a.site.reason;
     if (this.isSiteAndWeatherPass()) return 'Đạt điều kiện mặt bằng và thời tiết.';
     if (a.site.status.toUpperCase() === 'PASS') return 'Mặt bằng hình học đạt; thời tiết chưa được xác nhận từ máy chủ.';
@@ -294,7 +316,7 @@ export class AssessmentWorkspace implements AfterViewInit, OnDestroy {
 
   protected readonly failedConditions = computed(() => {
     const a = this.item();
-    if (!a) return [];
+    if (!a || this.isCompleted()) return [];
     const list: {
       pillar: string;
       reason: string;
@@ -458,7 +480,7 @@ export class AssessmentWorkspace implements AfterViewInit, OnDestroy {
         hasValidRole: true,
         hasInspectorRole: operationalRole === 'INSPECTOR',
         hasBookingConflict: false,
-        rawText: 'Đạt chuẩn vai trò và căn cứ sẵn sàng',
+        rawText: '',
       };
     }
 
@@ -554,7 +576,7 @@ export class AssessmentWorkspace implements AfterViewInit, OnDestroy {
 
       switch (evt.type) {
         case 'DroneInspectionCompleted': {
-          if (this.canManage()) {
+          if (this.canManage() && !this.isCompleted()) {
             this.api.reEvaluate(current.id).subscribe({
               next: (updated) => {
                 this.applyAssessment(updated);
@@ -640,7 +662,7 @@ export class AssessmentWorkspace implements AfterViewInit, OnDestroy {
 
   protected reevaluate(): void {
     const a = this.item();
-    if (!a || this.busy() || !this.canManage()) return;
+    if (!a || this.busy() || !this.canManage() || this.isCompleted()) return;
     this.busy.set(true);
     this.error.set('');
     this.isStaleConflict.set(false);
@@ -803,14 +825,19 @@ export class AssessmentWorkspace implements AfterViewInit, OnDestroy {
       const isStart = idx === 0;
       const isEnd = orderedTowers.length > 1 && idx === orderedTowers.length - 1;
       const element = this.createScopePinElement(stepNumber, tower.towerCode, isStart, isEnd);
-      const marker = new Marker({ element, anchor: 'left' }).setLngLat(coords[idx]).addTo(this.map!);
+      // Dịch trái 12px (nửa vòng tròn 24px) để tâm pin nằm đúng trên đỉnh đường nối nét đứt.
+      const marker = new Marker({ element, anchor: 'left', offset: [-12, 0] }).setLngLat(coords[idx]).addTo(this.map!);
       this.markers.push(marker);
     });
 
     setLocalGisRouteLine(this.map, coords, { color: '#1d4f91', width: 3 });
 
+    if (coords.length) {
+      fitLocalGisBounds(this.map, coords, 52, 16);
+    }
+
     if (coords.length > 1) {
-      // Mũi tên chỉ hướng bay tại trung điểm mỗi chặng từ cột i -> cột i+1
+      // Mũi tên chỉ hướng bay tại trung điểm mỗi chặng từ cột i -> cột i+1 (tính sau khi đã fit khung nhìn).
       for (let i = 0; i < coords.length - 1; i++) {
         const [lng1, lat1] = coords[i];
         const [lng2, lat2] = coords[i + 1];
@@ -822,10 +849,6 @@ export class AssessmentWorkspace implements AfterViewInit, OnDestroy {
         const arrowMarker = new Marker({ element: arrowEl }).setLngLat(midCoord).addTo(this.map);
         this.markers.push(arrowMarker);
       }
-    }
-
-    if (coords.length) {
-      fitLocalGisBounds(this.map, coords, 52, 16);
     }
   }
 

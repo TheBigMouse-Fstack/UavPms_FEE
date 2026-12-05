@@ -9,12 +9,12 @@ type RoleInput = UserRole | string | null | undefined;
  * The lists mirror the backend `[Authorize(Roles = ...)]` of the API each page depends on.
  */
 export const ROUTE_ROLES = {
-  /** `/ai-review`, `/ai-review/:id`: anomaly review (`AnomaliesController`). */
-  aiReview: ['Admin', 'Manager', 'Analyst'],
+  /** `/ai-review`, `/ai-review/:id`: mọi vai trò xem kết quả thẩm định (duyệt/từ chối chỉ Analyst/Admin). */
+  aiReview: ['Admin', 'Manager', 'Analyst', 'Inspector', 'Technician', 'MaintenanceTechnician'],
   /** `/reports`: báo cáo theo phạm vi được cấp quyền. */
   reports: ['Admin', 'Manager'],
-  /** `/maintenance`, `/maintenance/:id`. */
-  maintenance: ['Admin', 'Manager', 'Technician', 'MaintenanceTechnician'],
+  /** `/maintenance`, `/maintenance/:id`: mọi vai trò xem phiếu bảo trì (chỉ Manager/Admin/Technician được thao tác). */
+  maintenance: ['Admin', 'Manager', 'Analyst', 'Inspector', 'Technician', 'MaintenanceTechnician'],
   /** `/gis`: `GET /gis/infrastructure` allows every role. */
   gis: ['Admin', 'Manager', 'Analyst', 'Inspector', 'Technician', 'MaintenanceTechnician'],
   /** `/pre-mission`, `/pre-mission/:id`: `GET /pre-mission-assessments*` (Analyst gets 403). */

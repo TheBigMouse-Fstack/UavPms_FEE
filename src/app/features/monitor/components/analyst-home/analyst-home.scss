@@ -4,7 +4,6 @@
 .panel.panel-defects {
   display: flex;
   flex-direction: column;
-  min-height: 340px;
   height: auto;
 
   > :not(header) {
@@ -17,5 +16,10 @@
 
 .panel-empty a {
   color: #10387d;
+  font-weight: 600;
+}
+
+.mission-status-text {
+  font-size: 12px;
   font-weight: 600;
 }

@@ -206,4 +206,29 @@ describe('DetectionReview', () => {
     expect(host.textContent).toContain('75 giây (01:15)');
     expect(host.textContent).not.toContain('Mô hình AI');
   });
+
+  it('labels coordinates with (Tọa độ cột điện) when falling back to assigned tower GPS', () => {
+    const missingGps = normalizeAnomalyItem({
+      id: 'anomaly-1',
+      categoryName: 'Nứt sứ',
+      missionCode: 'mission-1',
+      validationStatus: 'Pending',
+    });
+    const fixture = setup(of(missingGps), 'Analyst');
+    const component = fixture.componentInstance as unknown as {
+      onTowerAssigned(result: { towerId: string; towerCode: string; latitude: number; longitude: number }): void;
+    };
+    component.onTowerAssigned({
+      towerId: 'tower-1',
+      towerCode: 'HCM-BT-T01',
+      latitude: 10.8105,
+      longitude: 106.7091,
+    });
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('10.810500');
+    expect(text).toContain('106.709100');
+    expect(text).toContain('(Tọa độ cột điện)');
+  });
 });

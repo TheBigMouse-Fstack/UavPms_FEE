@@ -5,6 +5,7 @@
       <tr>
         <th>Nhiệm vụ</th>
         <th>Loại sự cố</th>
+        <th class="col-center">Mức độ</th>
         <th>Thời gian phát hiện</th>
         <th class="col-center">Thao tác</th>
       </tr>
@@ -22,9 +23,35 @@
             }
           </td>
           <td>{{ defect.defectType }}</td>
+          <td class="col-center">
+            <span
+              [style.color]="priorityColor(defect)"
+              style="font-weight: 600; background: transparent; border: none; padding: 0;"
+            >
+              {{ priorityLabel(defect) }}
+            </span>
+          </td>
           <td class="tabular-nums">{{ defect.detectedAt | date:'dd/MM/yyyy, HH:mm' }}</td>
           <td class="col-center">
-            <a class="app-btn-action" [routerLink]="['/ai-review', defect.id]">Chi tiết</a>
+            @if (defect.id && defect.id !== '00000000-0000-0000-0000-000000000000') {
+              <a
+                class="app-btn-action"
+                [routerLink]="['/ai-review', defect.id]"
+                [queryParams]="{ anomalyId: defect.id, returnUrl: '/monitor' }"
+              >
+                Chi tiết
+              </a>
+            } @else if (defect.missionId) {
+              <a
+                class="app-btn-action"
+                [routerLink]="['/missions', defect.missionId]"
+                [queryParams]="{ tab: 'results' }"
+              >
+                Chi tiết
+              </a>
+            } @else {
+              <a class="app-btn-action" routerLink="/ai-review">Chi tiết</a>
+            }
           </td>
         </tr>
       }

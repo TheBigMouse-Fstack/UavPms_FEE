@@ -46,48 +46,64 @@
             }
           </header>
           @if (section.items.length) {
-            <ul class="item-list">
-              @for (mission of section.items; track mission.id) {
-                <li class="item">
-                  <div class="item-body">
-                    <p class="item-title">
-                      <span class="code">{{ mission.missionCode }}</span>
-                      <span>{{ mission.title || 'Nhiệm vụ chưa đặt tên' }}</span>
-                      <span [class]="'badge tone-' + statusTone(mission.status)">{{ statusLabel(mission.status) }}</span>
-                      @if (iPostponed(mission)) {
-                        <span class="badge tone-warning">Bạn đã xin hoãn</span>
-                      }
-                    </p>
-                    <p class="item-meta">
-                      <span>Khu vực: {{ mission.regionName || 'Chưa xác định' }}</span>
-                      <span>
-                        Kế hoạch:
-                        @if (plannedStart(mission); as start) {
-                          {{ start | date: 'dd/MM/yyyy HH:mm' }}
-                          @if (mission.plannedEnd) {
-                            – {{ mission.plannedEnd | date: 'dd/MM HH:mm' }}
-                          }
-                        } @else {
-                          chưa lên lịch
+            <div class="table-scroll">
+              <table class="app-data-table">
+                <caption class="sr-only">{{ section.title }}</caption>
+                <thead>
+                  <tr>
+                    <th>Mã nhiệm vụ</th>
+                    <th>Tên nhiệm vụ</th>
+                    <th>Khu vực</th>
+                    <th>Kế hoạch</th>
+                    <th>Trạng thái</th>
+                    <th class="col-center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (mission of section.items; track mission.id) {
+                    <tr class="item">
+                      <td class="table-code">{{ mission.missionCode }}</td>
+                      <td>
+                        <div class="table-title">{{ mission.title || 'Nhiệm vụ chưa đặt tên' }}</div>
+                        @if (iPostponed(mission)) {
+                          <div class="table-sub status-text tone-warning">Bạn đã xin hoãn</div>
                         }
-                      </span>
-                      @if (section.key === 'awaiting' && mission.confirmationDeadline) {
-                        <span>Hạn xác nhận: <strong>{{ mission.confirmationDeadline | date: 'dd/MM/yyyy HH:mm' }}</strong></span>
-                      }
-                      @if (section.key === 'completed' && mission.actualCompleted) {
-                        <span>Hoàn thành: {{ mission.actualCompleted | date: 'dd/MM/yyyy HH:mm' }}</span>
-                      }
-                    </p>
-                  </div>
-                  <a
-                    class="action-link"
-                    [class.secondary]="section.key === 'completed' || section.key === 'paused'"
-                    [routerLink]="link(mission)"
-                    [attr.aria-label]="section.action + ' ' + mission.missionCode"
-                  >{{ section.action }}</a>
-                </li>
-              }
-            </ul>
+                      </td>
+                      <td>{{ mission.regionName || 'Chưa xác định' }}</td>
+                      <td class="tabular-nums">
+                        @if (plannedStart(mission); as start) {
+                          <div>
+                            {{ start | date: 'dd/MM/yyyy HH:mm' }}
+                            @if (mission.plannedEnd) {
+                              – {{ mission.plannedEnd | date: 'dd/MM HH:mm' }}
+                            }
+                          </div>
+                        } @else {
+                          <span>chưa lên lịch</span>
+                        }
+                        @if (section.key === 'awaiting' && mission.confirmationDeadline) {
+                          <div class="table-sub">Hạn xác nhận: <strong>{{ mission.confirmationDeadline | date: 'dd/MM/yyyy HH:mm' }}</strong></div>
+                        }
+                        @if (section.key === 'completed' && mission.actualCompleted) {
+                          <div class="table-sub">Hoàn thành: {{ mission.actualCompleted | date: 'dd/MM/yyyy HH:mm' }}</div>
+                        }
+                      </td>
+                      <td>
+                        <span [class]="'status-text tone-' + statusTone(mission.status)">{{ statusLabel(mission.status) }}</span>
+                      </td>
+                      <td class="col-center">
+                        <a
+                          class="app-btn-action action-link"
+                          [class.secondary]="section.key === 'completed' || section.key === 'paused'"
+                          [routerLink]="link(mission)"
+                          [attr.aria-label]="section.action + ' ' + mission.missionCode"
+                        >{{ section.action }}</a>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
           } @else {
             <p class="panel-empty">{{ section.empty }}</p>
           }

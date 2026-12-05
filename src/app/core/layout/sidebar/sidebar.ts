@@ -41,17 +41,19 @@ export const PRIMARY_LINKS: Record<RoleFamily, readonly NavLinkItem[]> = {
     { path: AI_REVIEW_PATH, icon: 'audit', label: 'Duyệt khuyết tật' },
     { path: '/maintenance', icon: 'tool', label: 'Phiếu bảo trì' },
     { path: '/reports', icon: 'file-text', label: 'Báo cáo' },
-    { path: '/admin/users', icon: 'team', label: 'Phân quyền khu vực' },
   ],
   inspector: [
     { path: '/dashboard', icon: 'dashboard', label: 'Trang chủ' },
     { path: '/missions', icon: 'appstore', label: 'Nhiệm vụ của tôi' },
+    { path: AI_REVIEW_PATH, icon: 'audit', label: 'Duyệt khuyết tật' },
+    { path: '/maintenance', icon: 'tool', label: 'Phiếu bảo trì' },
     { path: '/gis', icon: 'environment', label: 'Bản đồ GIS' },
     { path: '/towers', icon: 'thunderbolt', label: 'Cột điện' },
   ],
   analyst: [
     { path: '/dashboard', icon: 'dashboard', label: 'Trang chủ' },
     { path: AI_REVIEW_PATH, icon: 'audit', label: 'Duyệt khuyết tật' },
+    { path: '/maintenance', icon: 'tool', label: 'Phiếu bảo trì' },
     { path: '/missions', icon: 'appstore', label: 'Nhiệm vụ của tôi' },
     { path: '/gis', icon: 'environment', label: 'Bản đồ GIS' },
     { path: '/towers', icon: 'thunderbolt', label: 'Cột điện' },
@@ -59,6 +61,7 @@ export const PRIMARY_LINKS: Record<RoleFamily, readonly NavLinkItem[]> = {
   technician: [
     { path: '/dashboard', icon: 'dashboard', label: 'Trang chủ' },
     { path: '/maintenance', icon: 'tool', label: 'Phiếu bảo trì của tôi' },
+    { path: AI_REVIEW_PATH, icon: 'audit', label: 'Duyệt khuyết tật' },
     { path: '/drones', icon: 'rocket', label: 'Phương tiện UAV' },
     { path: '/pre-mission', icon: 'file-protect', label: 'Đánh giá tiền bay' },
     { path: '/missions', icon: 'appstore', label: 'Nhiệm vụ của tôi' },

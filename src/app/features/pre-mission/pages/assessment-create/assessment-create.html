@@ -10,7 +10,7 @@
       </nav>
       <h1>{{ editId ? 'Chỉnh sửa đánh giá tiền nhiệm vụ' : 'Khởi tạo đánh giá tiền nhiệm vụ' }}</h1>
       @if (editAssessment(); as assessment) {
-        <p>Hồ sơ {{ assessment.assessmentCode }}. Có thể sửa định mức nhân sự và số lượng UAV cần dùng.</p>
+        <p>Hồ sơ {{ assessment.assessmentCode }}. Có thể thay đổi khu vực, ngày bay dự kiến, danh sách cột điện, định mức nhân sự và số lượng UAV.</p>
       }
     </div>
     <div class="head-actions">
@@ -25,10 +25,10 @@
   <form [formGroup]="form" (ngSubmit)="submit()" (keydown.enter)="onFormEnter($event)" class="assessment-workspace-grid">
     <!-- Cột trái: 1 thẻ biểu mẫu liền mạch chia 3 phần bằng đường kẻ mảnh -->
     <section class="qc-card unified-form-card" aria-label="Thông số đánh giá tiền nhiệm vụ">
-      <!-- Phần 1: Khu vực & Khung giờ -->
+      <!-- Phần 1: Khu vực & Ngày bay dự kiến -->
       <div class="form-section">
         <div class="section-head">
-          <h2 id="scope-title">1. Khu vực và khung giờ bay dự kiến</h2>
+          <h2 id="scope-title">1. Khu vực và ngày bay dự kiến</h2>
         </div>
         <div class="form-grid">
           <div class="form-group full-width">
@@ -50,18 +50,45 @@
           </div>
 
           <div class="form-group">
-            <label for="plannedStart">Bắt đầu dự kiến <span class="required">*</span></label>
-            <input id="plannedStart" type="datetime-local" [attr.lang]="'en-GB'" formControlName="plannedStart" />
+            <label for="plannedStart">Ngày bắt đầu dự kiến <span class="required">*</span></label>
+            <app-date-input
+              inputId="plannedStart"
+              formControlName="plannedStart"
+              [min]="minDate"
+              [max]="maxDate"
+              [ariaInvalid]="(form.controls.plannedStart.touched || form.controls.plannedStart.dirty) && (form.controls.plannedStart.invalid || form.hasError('startInPast') || form.controls.plannedStart.hasError('startDateOutOfRange'))"
+            />
+            @if ((form.controls.plannedStart.touched || form.controls.plannedStart.dirty) && form.controls.plannedStart.hasError('required')) {
+              <span class="error-msg" role="alert">Vui lòng chọn ngày bắt đầu dự kiến.</span>
+            } @else if ((form.controls.plannedStart.touched || form.controls.plannedStart.dirty) && form.controls.plannedStart.hasError('invalidDate')) {
+              <span class="error-msg" role="alert">Ngày bắt đầu không hợp lệ (dd/mm/yyyy).</span>
+            } @else if ((form.controls.plannedStart.touched || form.controls.plannedStart.dirty) && (form.controls.plannedStart.hasError('startDateOutOfRange') || form.hasError('startInPast'))) {
+              <span class="error-msg" role="alert">Ngày bắt đầu bay chỉ được chọn trong vòng 7 ngày kể từ hiện tại.</span>
+            }
           </div>
           <div class="form-group">
-            <label for="plannedEnd">Kết thúc dự kiến <span class="required">*</span></label>
-            <input id="plannedEnd" type="datetime-local" [attr.lang]="'en-GB'" formControlName="plannedEnd" />
+            <label for="plannedEnd">Ngày kết thúc dự kiến <span class="required">*</span></label>
+            <app-date-input
+              inputId="plannedEnd"
+              formControlName="plannedEnd"
+              [min]="minEndDate()"
+              [max]="maxEndDate()"
+              [ariaInvalid]="(form.controls.plannedEnd.touched || form.controls.plannedEnd.dirty) && (form.controls.plannedEnd.invalid || form.hasError('endBeforeStart') || form.hasError('endExceedsMaxRange'))"
+            />
+            @if ((form.controls.plannedEnd.touched || form.controls.plannedEnd.dirty) && form.controls.plannedEnd.hasError('required')) {
+              <span class="error-msg" role="alert">Vui lòng chọn ngày kết thúc dự kiến.</span>
+            } @else if ((form.controls.plannedEnd.touched || form.controls.plannedEnd.dirty) && form.controls.plannedEnd.hasError('invalidDate')) {
+              <span class="error-msg" role="alert">Ngày kết thúc không hợp lệ (dd/mm/yyyy).</span>
+            }
           </div>
           @if (form.hasError('endBeforeStart')) {
-            <span class="error-msg full-width" role="alert">Thời điểm kết thúc phải sau thời điểm bắt đầu.</span>
+            <span class="error-msg full-width" role="alert">Ngày kết thúc không được trước ngày bắt đầu.</span>
           }
           @if (form.hasError('startInPast')) {
-            <span class="error-msg full-width" role="alert">Thời điểm bắt đầu không được ở trong quá khứ.</span>
+            <span class="error-msg full-width" role="alert">Ngày bắt đầu không được ở trong quá khứ.</span>
+          }
+          @if (form.hasError('endExceedsMaxRange')) {
+            <span class="error-msg full-width" role="alert">Ngày kết thúc dự kiến không được vượt quá 7 ngày kể từ ngày bắt đầu.</span>
           }
         </div>
       </div>
@@ -70,7 +97,6 @@
       <div class="form-section">
         <div class="section-head">
           <h2 id="towers-title">2. Cột điện cần kiểm tra ({{ selectedTowerIds().length }}/{{ towers().length }})</h2>
-          @if (!editId) {
           <div class="section-actions">
             <button
               type="button"
@@ -89,7 +115,6 @@
               Bỏ chọn
             </button>
           </div>
-          }
         </div>
 
         @if (!form.controls.regionId.value) {
@@ -112,7 +137,7 @@
             @for (t of filteredTowers(); track t.id) {
               <li>
                 <label class="tower-pick-item" [class.selected]="isTowerSelected(t.id)">
-                  <input type="checkbox" [checked]="isTowerSelected(t.id)" [disabled]="!!editId" (change)="toggleTower(t.id)" />
+                  <input type="checkbox" [checked]="isTowerSelected(t.id)" (change)="toggleTower(t.id)" />
                   @if (getTowerSequence(t.id); as seq) {
                     <span class="tower-seq-badge tabular-nums">#{{ seq }}</span>
                   }
@@ -226,7 +251,7 @@
       <footer class="card-footer-actions">
         <a class="app-btn-secondary" [routerLink]="editAssessment() ? ['/pre-mission', editId] : ['/pre-mission']">Hủy</a>
         <button type="submit" class="app-btn-primary"
-          [disabled]="busy() || (editId ? !editAssessment() : !selectedTowerIds().length)">
+          [disabled]="busy() || !selectedTowerIds().length || (!!editId && !editAssessment()) || form.controls.plannedStart.hasError('startDateOutOfRange') || form.hasError('startInPast')">
           @if (busy()) { Đang lưu... } @else if (editId) { Lưu và đánh giá lại } @else { Tạo hồ sơ đánh giá }
         </button>
       </footer>
@@ -266,7 +291,7 @@
       <div class="route-section">
         <div class="section-head">
           <h2 id="sequence-title">Thứ tự tuyến bay ({{ selectedTowerIds().length }})</h2>
-          @if (!editId && selectedTowerIds().length > 1) {
+          @if (selectedTowerIds().length > 1) {
             <button type="button" class="app-btn-secondary btn-sm" (click)="reverseSequence()">Đảo chiều</button>
           }
         </div>
@@ -277,7 +302,7 @@
               <div
                 class="sequence-item"
                 role="listitem"
-                [draggable]="!editId"
+                [draggable]="true"
                 (dragstart)="onDragStart(i, $event)"
                 (dragover)="onDragOver($event)"
                 (drop)="onDrop(i, $event)"
@@ -290,13 +315,11 @@
                     <span class="tower-details">{{ t.poleType || 'Cột' }}{{ t.address ? ' · ' + t.address : '' }}</span>
                   }
                 </div>
-                @if (!editId) {
                 <div class="sequence-actions">
                   <button type="button" class="app-btn-action" (click)="moveTower(i, 'up')" [disabled]="i === 0">Lên</button>
                   <button type="button" class="app-btn-action" (click)="moveTower(i, 'down')" [disabled]="i === selectedTowerIds().length - 1">Xuống</button>
                   <button type="button" class="app-btn-action text-rose-600" (click)="removeSelectedTower(t.id)">Bỏ</button>
                 </div>
-                }
               </div>
             }
           </div>

@@ -1,6 +1,6 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of, throwError } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastService } from '../../../../core/toast/toast.service';
@@ -50,6 +50,8 @@ describe('ReportsPage (REQ-001 Gate 5)', () => {
     listReports: ReturnType<typeof vi.fn>;
     getRegions: ReturnType<typeof vi.fn>;
     createReport: ReturnType<typeof vi.fn>;
+    createMissionReport: ReturnType<typeof vi.fn>;
+    listMissionOptions: ReturnType<typeof vi.fn>;
     deleteReport: ReturnType<typeof vi.fn>;
     downloadReportFile: ReturnType<typeof vi.fn>;
     getStatistics: ReturnType<typeof vi.fn>;
@@ -92,6 +94,11 @@ describe('ReportsPage (REQ-001 Gate 5)', () => {
       listReports: vi.fn().mockReturnValue(of(buildListResult())),
       getRegions: vi.fn().mockReturnValue(of([{ id: 'reg-1', name: 'Khu vực Mẫu 1' }])),
       createReport: vi.fn().mockReturnValue(of(SAMPLE_REPORTS[0])),
+      createMissionReport: vi.fn().mockReturnValue(of(SAMPLE_REPORTS[0])),
+      listMissionOptions: vi.fn().mockReturnValue(of({
+        items: [{ id: 'mission-1', missionCode: 'MS-1', title: 'Kiểm tra tuyến', plannedStart: '2026-12-05T08:00:00Z', plannedEnd: '2026-12-10T16:00:00Z' }],
+        page: 1, totalPages: 1,
+      })),
       deleteReport: vi.fn().mockReturnValue(of(null)),
       downloadReportFile: vi.fn().mockReturnValue(
         of({ blob: new Blob(['pdf-content']), fileName: 'BC-2026-001.pdf' }),
@@ -159,20 +166,22 @@ describe('ReportsPage (REQ-001 Gate 5)', () => {
     expect(firstRow.getAttribute('aria-selected')).toBe('false');
   });
 
-  it('applies status filter and resets them cleanly', () => {
+  it('lists legacy reports without approval controls and filters by region', () => {
     setup();
 
     const host = fixture.nativeElement as HTMLElement;
-    const statusSelect = host.querySelector<HTMLSelectElement>('#report-status')!;
+    const regionSelect = host.querySelector<HTMLSelectElement>('#report-region')!;
 
     expect(host.querySelector('#report-type')).toBeNull();
-    statusSelect.value = 'approved';
-    statusSelect.dispatchEvent(new Event('change'));
+    expect(host.querySelector('#report-status')).toBeNull();
+    expect(host.textContent).not.toContain('Đã duyệt');
+    regionSelect.value = 'reg-1';
+    regionSelect.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
     expect(api.listReports).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        status: 'approved',
+        regionId: 'reg-1',
         page: 1,
       }),
     );
@@ -182,7 +191,7 @@ describe('ReportsPage (REQ-001 Gate 5)', () => {
     resetBtn.click();
     fixture.detectChanges();
 
-    expect(statusSelect.value).toBe('all');
+    expect(regionSelect.value).toBe('');
     expect(resetBtn.disabled).toBe(true);
   });
 
@@ -266,14 +275,14 @@ describe('ReportsPage (REQ-001 Gate 5)', () => {
     expect(toast.error).toHaveBeenCalledWith('Vui lòng nhập tiêu đề báo cáo.');
     expect(host.querySelector('small[role="alert"]')?.textContent).toContain('Tiêu đề bắt buộc');
 
-    // 2. Native date input blocks impossible dates (31/02) by itself, so only ordering is validated here.
+    // 2. Date input uses dd/MM/yyyy format
     titleInput.value = '  Báo cáo tuần 48  ';
     titleInput.dispatchEvent(new Event('input'));
 
     // 3. dateFrom > dateTo rejected
-    fromInput.value = '2026-11-20';
+    fromInput.value = '20/11/2026';
     fromInput.dispatchEvent(new Event('input'));
-    toInput.value = '2026-11-10';
+    toInput.value = '10/11/2026';
     toInput.dispatchEvent(new Event('input'));
     fixture.detectChanges();
 
@@ -284,9 +293,9 @@ describe('ReportsPage (REQ-001 Gate 5)', () => {
 
     // 4. Valid date range succeeds with trimmed title, ISO boundaries, closes modal, and refreshes list
     const listCallsBeforeCreate = api.listReports.mock.calls.length;
-    fromInput.value = '2026-11-01';
+    fromInput.value = '01/11/2026';
     fromInput.dispatchEvent(new Event('input'));
-    toInput.value = '2026-11-15';
+    toInput.value = '15/11/2026';
     toInput.dispatchEvent(new Event('input'));
     fixture.detectChanges();
 
@@ -306,15 +315,134 @@ describe('ReportsPage (REQ-001 Gate 5)', () => {
     expect(toast.success).toHaveBeenCalledWith('Đã tạo báo cáo thành công.');
   });
 
-  it('does not render the report type dropdowns or the Phân loại column', () => {
+  it('shows report type in the create form while retaining the defect fields', () => {
     setup();
     const host = fixture.nativeElement as HTMLElement;
     expect(host.textContent).not.toContain('Phân loại');
     queryButtonByText('Lập báo cáo mới').click();
     fixture.detectChanges();
-    expect(host.querySelector('#new-type')).toBeNull();
-    expect(host.querySelector('#new-date-from')?.getAttribute('type')).toBe('date');
-    expect(host.querySelector('#new-date-to')?.getAttribute('type')).toBe('date');
+    expect(host.querySelector('#new-type')).not.toBeNull();
+    expect(host.querySelector('#new-title')).not.toBeNull();
+    expect(host.querySelector('#new-region')).not.toBeNull();
+    expect(host.querySelector('#new-date-from')?.getAttribute('placeholder')).toBe('dd/mm/yyyy');
+    expect(host.querySelector('#new-date-to')?.getAttribute('placeholder')).toBe('dd/mm/yyyy');
+  });
+
+  it('creates a mission report only within backend mission dates and omits region and title', () => {
+    setup();
+    queryButtonByText('Lập báo cáo mới').click();
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const type = host.querySelector<HTMLSelectElement>('#new-type')!;
+    type.value = 'mission';
+    type.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(api.listMissionOptions).toHaveBeenCalled();
+    expect(host.querySelector('#new-title')).toBeNull();
+    expect(host.querySelector('#new-region')).toBeNull();
+    const mission = host.querySelector<HTMLSelectElement>('#new-mission')!;
+    mission.value = 'mission-1';
+    mission.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    const from = host.querySelector<HTMLInputElement>('#new-date-from')!;
+    const to = host.querySelector<HTMLInputElement>('#new-date-to')!;
+    expect(from.value).toBe('05/12/2026');
+    expect(to.value).toBe('10/12/2026');
+    from.value = '04/12/2026';
+    from.dispatchEvent(new Event('input'));
+    host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit'));
+    expect(api.createMissionReport).not.toHaveBeenCalled();
+    from.value = '06/12/2026';
+    from.dispatchEvent(new Event('input'));
+    to.value = '09/12/2026';
+    to.dispatchEvent(new Event('input'));
+    host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit'));
+    expect(api.createMissionReport).toHaveBeenCalledWith({
+      missionId: 'mission-1',
+      dateFrom: '2026-12-06',
+      dateTo: '2026-12-09',
+      description: undefined,
+    });
+    expect(api.createReport).not.toHaveBeenCalled();
+  });
+
+  it('restores defect title validation after reopening the form', () => {
+    setup();
+    queryButtonByText('Lập báo cáo mới').click();
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const type = host.querySelector<HTMLSelectElement>('#new-type')!;
+    type.value = 'mission';
+    type.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    queryButtonByText('Hủy').click();
+    queryButtonByText('Lập báo cáo mới').click();
+    fixture.detectChanges();
+    const title = host.querySelector<HTMLInputElement>('#new-title')!;
+    title.value = 'x'.repeat(256);
+    title.dispatchEvent(new Event('input'));
+    host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit'));
+    expect(api.createReport).not.toHaveBeenCalled();
+  });
+
+  it('shows backend missing endpoint and incomplete response errors for mission reports', () => {
+    api.createMissionReport.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 501 })));
+    setup();
+    queryButtonByText('Lập báo cáo mới').click();
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const type = host.querySelector<HTMLSelectElement>('#new-type')!;
+    type.value = 'mission';
+    type.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    const mission = host.querySelector<HTMLSelectElement>('#new-mission')!;
+    mission.value = 'mission-1';
+    mission.dispatchEvent(new Event('change'));
+    host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit'));
+    expect(toast.error).toHaveBeenCalledWith('Backend chưa triển khai chức năng báo cáo này.');
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('uses the Vietnam calendar date when UTC planned time falls on the previous day', () => {
+    api.listMissionOptions.mockReturnValue(of({
+      items: [{ id: 'm2', missionCode: 'MS-2', title: 'Tuyến', plannedStart: '2026-12-04T17:00:00Z', plannedEnd: '2026-12-10T16:59:00Z' }],
+      page: 1, totalPages: 1,
+    }));
+    setup();
+    queryButtonByText('Lập báo cáo mới').click();
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const type = host.querySelector<HTMLSelectElement>('#new-type')!;
+    type.value = 'mission';
+    type.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    const mission = host.querySelector<HTMLSelectElement>('#new-mission')!;
+    mission.value = 'm2';
+    mission.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(host.querySelector<HTMLInputElement>('#new-date-from')?.value).toBe('05/12/2026');
+    expect(host.querySelector<HTMLInputElement>('#new-date-to')?.value).toBe('10/12/2026');
+  });
+
+  it('blocks creation when the selected mission has no server time range', () => {
+    api.listMissionOptions.mockReturnValue(of({
+      items: [{ id: 'm3', missionCode: 'MS-3', title: 'Tuyến', plannedStart: null, plannedEnd: null }],
+      page: 1, totalPages: 1,
+    }));
+    setup();
+    queryButtonByText('Lập báo cáo mới').click();
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const type = host.querySelector<HTMLSelectElement>('#new-type')!;
+    type.value = 'mission';
+    type.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    const mission = host.querySelector<HTMLSelectElement>('#new-mission')!;
+    mission.value = 'm3';
+    mission.dispatchEvent(new Event('change'));
+    host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit'));
+    expect(api.createMissionReport).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith('Nhiệm vụ chưa có thời gian hợp lệ từ máy chủ.');
   });
 
   it('shows the real BE validation errors when creating a report fails with 400', () => {
@@ -367,6 +495,35 @@ describe('ReportsPage (REQ-001 Gate 5)', () => {
     expect(toast.success).toHaveBeenCalledWith('Đã xóa báo cáo.');
     expect(api.listReports.mock.calls.length).toBe(listCallsBefore + 1);
     expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+  });
+
+  it('leaves the general creation form closed for legacy mission query links', () => {
+    TestBed.configureTestingModule({
+      imports: [ReportsPage],
+      providers: [
+        provideRouter([]),
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: of(
+              convertToParamMap({
+                missionId: 'ms-001',
+                missionCode: 'MS-20261205-001',
+                regionId: 'reg-1',
+              }),
+            ),
+          },
+        },
+        { provide: ReportsApi, useValue: api },
+        { provide: ToastService, useValue: toast },
+      ],
+    });
+    fixture = TestBed.createComponent(ReportsPage);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(api.createReport).not.toHaveBeenCalled();
   });
 
   it('shows the real BE error when deleting fails', () => {

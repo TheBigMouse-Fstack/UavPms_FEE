@@ -50,6 +50,22 @@
               <div class="ant-form-item-explain"><span class="auth-field-error">Mật khẩu phải có ít nhất 3 ký tự</span></div>
             } @else if (error()) {
               <div class="ant-form-item-explain" role="alert"><span class="auth-field-error">{{ error() }}</span></div>
+              @if (unverifiedEmail()) {
+                <div class="auth-activation-row">
+                  <button
+                    type="button"
+                    data-testid="send-activation-otp-btn"
+                    nz-button
+                    nzType="default"
+                    nzSize="small"
+                    [nzBlock]="true"
+                    [nzLoading]="sendingOtp()"
+                    (click)="sendActivationOtp()"
+                  >
+                    Gửi mã OTP kích hoạt tài khoản
+                  </button>
+                </div>
+              }
             }
           </nz-form-control>
         </nz-form-item>

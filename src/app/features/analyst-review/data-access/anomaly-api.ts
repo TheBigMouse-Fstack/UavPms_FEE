@@ -75,6 +75,8 @@ export interface AnomalyListParams {
   readonly pageIndex?: number;
   readonly pageSize?: number;
   readonly search?: string;
+  readonly sortBy?: string;
+  readonly sortOrder?: 'asc' | 'desc';
 }
 
 /** Tower as returned by `GET /towers`. */
@@ -109,6 +111,8 @@ export interface AnomalyTowerAssignment {
   readonly towerId: string;
   readonly towerCode: string;
   readonly validationStatus: string;
+  readonly latitude?: number | null;
+  readonly longitude?: number | null;
 }
 
 /** `GET /ai-analysis/{id}` (api_spec 7.1), only the fields the review page uses. */
@@ -121,12 +125,31 @@ export interface AnalysisRunInfo {
 }
 
 export const REJECT_REASONS = [
-  { value: 'False Positive', label: 'Dương tính giả - Không có sự cố' },
-  { value: 'Wrong Class', label: 'Sai phân loại - AI nhận diện nhầm loại lỗi' },
-  { value: 'Poor Image Quality', label: 'Chất lượng ảnh kém - Mờ / nhiễu / thiếu sáng' },
-  { value: 'Duplicate', label: 'Trùng lặp - Đã được ghi nhận ở góc chụp khác' },
-  { value: 'Insufficient Evidence', label: 'Chưa đủ chứng cứ' },
-  { value: 'Other', label: 'Lý do khác' },
+  {
+    value: 'ImageNoise',
+    label: 'Nhiễu ảnh / Góc chụp không rõ ràng',
+    suggestion: 'Nhiễu ảnh / Góc chụp không rõ ràng — không đủ căn cứ xác nhận khuyết tật.',
+  },
+  {
+    value: 'ShadowReflection',
+    label: 'Bóng đổ / Phản xạ bề mặt kim loại',
+    suggestion: 'Bóng đổ / Phản xạ bề mặt kim loại trên chi tiết cột điện, không phải khuyết tật.',
+  },
+  {
+    value: 'NotPowerlineDefect',
+    label: 'Không phải khuyết tật lưới điện',
+    suggestion: 'Không phải khuyết tật lưới điện — đối tượng nhận diện nằm ngoài phạm vi hư hỏng thiết bị.',
+  },
+  {
+    value: 'Duplicate',
+    label: 'Trùng lặp với phát hiện trước đó',
+    suggestion: 'Trùng lặp với phát hiện trước đó ở góc chụp hoặc khung hình khác.',
+  },
+  {
+    value: 'Other',
+    label: 'Khác (ghi rõ bên dưới)',
+    suggestion: '',
+  },
 ] as const;
 
 export const EXECUTION_LOCATION_LABELS: Record<AnomalyExecutionLocation, string> = {
@@ -180,8 +203,15 @@ export class AnomalyApi {
   listPending(params?: AnomalyListParams): Observable<AnomalyPage> {
     const pageIndex = params?.pageIndex ?? 1;
     const pageSize = params?.pageSize ?? 12;
+    const sortBy = params?.sortBy ?? 'createdAt';
+    const sortOrder = params?.sortOrder ?? 'desc';
 
-    const queryParams: Record<string, string | number> = { pageIndex, pageSize };
+    const queryParams: Record<string, string | number> = {
+      pageIndex,
+      pageSize,
+      sortBy,
+      sortOrder,
+    };
     const search = params?.search?.trim();
     if (search) queryParams['search'] = search;
 
@@ -205,7 +235,9 @@ export class AnomalyApi {
             );
           };
 
-          const filteredItems = page.items.filter((item) => !isItemReviewed(item));
+          const filteredItems = page.items
+            .filter((item) => !isItemReviewed(item))
+            .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
           return {
             ...page,
             items: filteredItems,
@@ -229,13 +261,20 @@ export class AnomalyApi {
   ): Observable<AnomalyPage> {
     const pageIndex = params?.pageIndex ?? 1;
     const pageSize = params?.pageSize ?? 15;
+    const sortBy = params?.sortBy ?? 'createdAt';
+    const sortOrder = params?.sortOrder ?? 'desc';
     const search = params?.search?.trim();
 
     if (status === 'ALL_REVIEWED') {
       // Backend does not recognize `status=Reviewed` (returns empty []).
       // Fetch Confirmed, Rejected, and Resolved in parallel and merge cleanly by createdAt desc.
       const fetchSize = Math.max(pageIndex * pageSize, 100);
-      const baseQuery: Record<string, string | number> = { pageIndex: 1, pageSize: fetchSize };
+      const baseQuery: Record<string, string | number> = {
+        pageIndex: 1,
+        pageSize: fetchSize,
+        sortBy,
+        sortOrder,
+      };
       if (search) baseQuery['search'] = search;
 
       const fetchByStatus = (st: 'Confirmed' | 'Rejected' | 'Resolved') =>
@@ -280,6 +319,8 @@ export class AnomalyApi {
       pageIndex,
       pageSize,
       status,
+      sortBy,
+      sortOrder,
     };
     if (search) {
       queryParams['search'] = search;
@@ -292,7 +333,10 @@ export class AnomalyApi {
         for (const it of page.items) {
           this.history.cacheItem(it);
         }
-        return page;
+        return {
+          ...page,
+          items: [...page.items].sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)),
+        };
       }),
     );
   }
@@ -303,12 +347,16 @@ export class AnomalyApi {
   listAll(params?: AnomalyListParams): Observable<AnomalyPage> {
     const pageIndex = params?.pageIndex ?? 1;
     const pageSize = params?.pageSize ?? 15;
+    const sortBy = params?.sortBy ?? 'createdAt';
+    const sortOrder = params?.sortOrder ?? 'desc';
     const search = params?.search?.trim();
 
     const queryParams: Record<string, string | number> = {
       status: 'ALL',
       pageIndex,
       pageSize,
+      sortBy,
+      sortOrder,
     };
     if (search) {
       queryParams['search'] = search;
@@ -321,7 +369,10 @@ export class AnomalyApi {
         for (const it of page.items) {
           this.history.cacheItem(it);
         }
-        return page;
+        return {
+          ...page,
+          items: [...page.items].sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)),
+        };
       }),
     );
   }
@@ -343,7 +394,12 @@ export class AnomalyApi {
   validate(id: string, request: AnomalyValidateRequest): Observable<void> {
     return this.http
       .put<unknown>(`${this.baseUrl}/anomalies/${encodeURIComponent(id)}/validate`, request)
-      .pipe(map(() => undefined));
+      .pipe(
+        tap(() => {
+          this.pendingCountState.update((count) => (count !== null ? Math.max(0, count - 1) : count));
+        }),
+        map(() => undefined),
+      );
   }
 
   assignTower(id: string, towerId: string): Observable<AnomalyTowerAssignment> {
@@ -412,12 +468,20 @@ export class AnomalyApi {
   listConfirmed(params?: AnomalyListParams): Observable<AnomalyPage> {
     const pageIndex = params?.pageIndex ?? 1;
     const pageSize = params?.pageSize ?? 15;
+    const sortBy = params?.sortBy ?? 'createdAt';
+    const sortOrder = params?.sortOrder ?? 'desc';
     return this.http
       .get<unknown>(`${this.baseUrl}/monitor/inspections`, {
-        params: { isDefect: true, page: pageIndex, pageSize },
+        params: { isDefect: true, page: pageIndex, pageSize, sortBy, sortOrder },
       })
       .pipe(
-        map((response) => normalizeConfirmedInspectionsPage(unwrapApiData(response), pageIndex, pageSize)),
+        map((response) => {
+          const page = normalizeConfirmedInspectionsPage(unwrapApiData(response), pageIndex, pageSize);
+          return {
+            ...page,
+            items: [...page.items].sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0)),
+          };
+        }),
       );
   }
 }
@@ -711,11 +775,18 @@ const normalizeTowerSuggestions = (value: unknown, anomalyId: string): TowerSugg
 
 const normalizeTowerAssignment = (value: unknown, anomalyId: string, towerId: string): AnomalyTowerAssignment => {
   const source = record(value);
+  const coords = parseGpsCoordinates(
+    pick(source, 'gps', 'coordinates', 'location'),
+    pick(source, 'latitude', 'lat'),
+    pick(source, 'longitude', 'lng'),
+  );
   return {
     anomalyId: stringValue(source['anomalyId'], anomalyId),
     towerId: stringValue(source['towerId'], towerId),
     towerCode: stringValue(source['towerCode']),
     validationStatus: stringValue(source['validationStatus']),
+    latitude: coords?.lat ?? null,
+    longitude: coords?.lng ?? null,
   };
 };
 

@@ -128,8 +128,15 @@ describe('Header', () => {
     expect(el.querySelector('.notification-go-mission-btn')?.getAttribute('href')).toBe('/maintenance/t1');
   });
 
-  it('shows no link when the role may not open the referenced page', () => {
+  it('links an AI anomaly notification for field roles allowed on /ai-review', () => {
     const { fixture, el } = setup('Inspector', notification('DetectedAnomaly', 'CriticalAlert', 'a1'));
+    openPanel(fixture);
+    expect(el.querySelector('.notification-detail')).not.toBeNull();
+    expect(el.querySelector('.notification-go-mission-btn')?.getAttribute('href')).toBe('/ai-review/a1');
+  });
+
+  it('shows no link when the referenced entity has no active page', () => {
+    const { fixture, el } = setup('Inspector', notification('EmergencyAlert', 'EmergencyAlert', 'e1'));
     openPanel(fixture);
     expect(el.querySelector('.notification-detail')).not.toBeNull();
     expect(el.querySelector('.notification-go-mission-btn')).toBeNull();

@@ -60,9 +60,13 @@ export class MonitorApi {
       alerts: this.get<unknown>('alerts'),
     }).pipe(map((value): DashboardSnapshot => {
       const readSet = getReadAlertIds();
+      const recentDefectsPage = normalizePage(value.recentDefects, page, pageSize, normalizeDefect);
       return {
         summary: normalizeSummary(value.summary),
-        recentDefects: normalizePage(value.recentDefects, page, pageSize, normalizeDefect),
+        recentDefects: {
+          ...recentDefectsPage,
+          items: sortRecentDefectsByPriority(recentDefectsPage.items),
+        },
         defectStatistics: normalizeStatistics(value.defectStatistics),
         missionStatus: normalizeMissionStatuses(value.missionStatus),
         alerts: itemsOf(value.alerts)
@@ -84,7 +88,15 @@ export class MonitorApi {
 
   /** `GET /monitor/recent-defects?page&pageSize` (system-wide). */
   getRecentDefects(page = 1, pageSize = 5) {
-    return this.get<unknown>('recent-defects', { page, pageSize }).pipe(map((value) => normalizePage(value, page, pageSize, normalizeDefect)));
+    return this.get<unknown>('recent-defects', { page, pageSize }).pipe(
+      map((value) => {
+        const recentDefectsPage = normalizePage(value, page, pageSize, normalizeDefect);
+        return {
+          ...recentDefectsPage,
+          items: sortRecentDefectsByPriority(recentDefectsPage.items),
+        };
+      }),
+    );
   }
 
   getInspections(filters: InspectionFilters) {
@@ -136,16 +148,84 @@ const normalizePage = <T>(value: unknown, page: number, pageSize: number, mapper
   };
 };
 
-/** `RecentDefectDto { inspectionId, missionId, missionTitle, imageUrl, defectType, detectedAt }`. */
+export function recentDefectPriorityRank(defect: RecentDefect): number {
+  if (defect.isEmergency === true) return 4;
+
+  const textRank = (raw: string | null | undefined): number | null => {
+    const label = raw?.trim().toLowerCase();
+    if (!label) return null;
+    if (label === 'emergency' || label === 'critical' || label === 'khẩn cấp') return 4;
+    if (label === 'high' || label === 'cao') return 3;
+    if (label === 'medium' || label === 'trung bình') return 2;
+    if (label === 'low' || label === 'thấp') return 1;
+    return null;
+  };
+
+  const priorityRank = textRank(defect.priority);
+  if (priorityRank !== null) return priorityRank;
+
+  if (typeof defect.severity === 'string') {
+    const parsedNum = Number(defect.severity.trim());
+    if (Number.isFinite(parsedNum) && defect.severity.trim() !== '') {
+      return numericSeverityRank(parsedNum);
+    }
+    const severityTextRank = textRank(defect.severity);
+    if (severityTextRank !== null) return severityTextRank;
+  }
+
+  if (typeof defect.severity === 'number' && Number.isFinite(defect.severity)) {
+    return numericSeverityRank(defect.severity);
+  }
+
+  return 0;
+}
+
+function numericSeverityRank(severity: number): number {
+  if (severity > 1) {
+    if (severity >= 4) return 4;
+    if (severity >= 3) return 3;
+    if (severity >= 2) return 2;
+    if (severity > 0) return 1;
+    return 0;
+  }
+  if (severity >= 0.85) return 4;
+  if (severity >= 0.6) return 3;
+  if (severity >= 0.35) return 2;
+  if (severity > 0) return 1;
+  return 0;
+}
+
+export function sortRecentDefectsByPriority(items: readonly RecentDefect[]): readonly RecentDefect[] {
+  return [...items].sort((a, b) => {
+    const diff = recentDefectPriorityRank(b) - recentDefectPriorityRank(a);
+    if (diff !== 0) return diff;
+    return (Date.parse(b.detectedAt) || 0) - (Date.parse(a.detectedAt) || 0);
+  });
+}
+
+/** `RecentDefectDto { anomalyId?, inspectionId, missionId, missionTitle, imageUrl, defectType, detectedAt }`. */
 const normalizeDefect = (value: unknown): RecentDefect => {
   const s = asRecord(value);
+  const rawIsEmergency = s?.['isEmergency'];
+  const isEmergency = typeof rawIsEmergency === 'boolean' ? rawIsEmergency : undefined;
+  const rawSeverity = s?.['severity'] ?? s?.['severityWeight'] ?? s?.['severityLevel'];
+  const severity =
+    typeof rawSeverity === 'number' && Number.isFinite(rawSeverity)
+      ? rawSeverity
+      : typeof rawSeverity === 'string' && rawSeverity.trim() !== ''
+        ? rawSeverity.trim()
+        : undefined;
+  const priority = readOptionalString(s, 'priority') ?? undefined;
   return {
-    id: readFirstString(s, ['inspectionId', 'id']),
+    id: readFirstString(s, ['anomalyId', 'defectId', 'inspectionId', 'id']),
     missionId: readOptionalString(s, 'missionId') ?? undefined,
     missionName: readFirstString(s, ['missionTitle', 'missionName']),
     defectType: readString(s, 'defectType'),
     detectedAt: readString(s, 'detectedAt'),
     imageUrl: readFirstString(s, ['imageUrl', 'mediaUrl', 'thumbnailUrl', 'cropUrl', 'fileUrl']) || undefined,
+    isEmergency,
+    severity,
+    priority,
   };
 };
 

@@ -90,8 +90,8 @@ describe('TechnicianHome', () => {
 
     const open = section(el, 'Open');
     expect(open.textContent).toContain('Chờ xử lý');
-    const openItems = Array.from(open.querySelectorAll('li.item'));
-    expect(openItems.map((li) => li.querySelector('.code')?.textContent)).toEqual(['PBT-open-late', 'PBT-open-ok']);
+    const openItems = Array.from(open.querySelectorAll('tr.item'));
+    expect(openItems.map((row) => row.querySelector('.code')?.textContent?.trim())).toEqual(['PBT-open-late', 'PBT-open-ok']);
     expect(openItems[0].classList.contains('is-overdue')).toBe(true);
     expect(openItems[0].textContent).toContain('Quá hạn');
     expect(openItems[1].classList.contains('is-overdue')).toBe(false);
@@ -100,7 +100,7 @@ describe('TechnicianHome', () => {
     expect(section(el, 'InProgress').textContent).toContain('Đang sửa chữa');
     const verify = section(el, 'PendingVerification');
     expect(verify.textContent).toContain('Chờ nghiệm thu');
-    expect(verify.querySelector('li.item')?.classList.contains('is-overdue')).toBe(false);
+    expect(verify.querySelector('tr.item')?.classList.contains('is-overdue')).toBe(false);
     expect(el.textContent).not.toContain('PBT-closed');
     expect(el.querySelector('[aria-label="Chờ tôi xác nhận"]')).toBeNull();
   });
@@ -108,11 +108,11 @@ describe('TechnicianHome', () => {
   it('lists drones needing a technical check, linking to the drone page', async () => {
     const { el } = await setup();
     const drones = el.querySelector('[aria-labelledby="drone-attention-title"]') as HTMLElement;
-    const codes = Array.from(drones.querySelectorAll('li.item .code')).map((c) => c.textContent);
+    const codes = Array.from(drones.querySelectorAll('tr.item .code')).map((c) => c.textContent?.trim());
     expect(codes).toEqual(['UAV-BAD', 'UAV-NEW']);
     expect(drones.textContent).toContain('Lỗi - không bay');
     expect(drones.textContent).toContain('Chưa kiểm tra kỹ thuật');
-    expect(drones.querySelector('li.item a')?.getAttribute('href')).toBe('/drones');
+    expect(drones.querySelector('tr.item a')?.getAttribute('href')).toBe('/drones');
   });
 
   it('shows my awaiting mission and never shows an Inspector check-in block', async () => {

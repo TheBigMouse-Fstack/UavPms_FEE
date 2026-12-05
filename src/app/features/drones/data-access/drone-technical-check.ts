@@ -151,23 +151,21 @@ function failedInspectionMetricLabels(metrics: readonly InspectionMetricEvidence
 export function droneTechnicalState(
   controller: UavRecord['activeFlightController'],
   inspection: InspectionEvidence | null | undefined,
-  now = Date.now(),
 ) {
   const linked = controller?.isActive === true && Boolean(controller.flightControllerUid);
   const statusPassed = inspection?.status?.trim().toLowerCase() === 'passed';
   const concludedFailed = inspection?.conclusion?.trim().toLowerCase() === 'failed';
   const failedLabels = failedInspectionMetricLabels(inspection?.metrics);
+  // Bỏ check hết hạn 7 ngày (ValidUntil): chỉ yêu cầu biên bản kiểm định gần nhất đạt chuẩn (Passed) và đủ thông số.
   const hasPassed = statusPassed && !concludedFailed && !inspection?.missingMetricCodes?.length && failedLabels.length === 0;
-  const valid = hasPassed && Boolean(inspection?.validUntil && Date.parse(inspection.validUntil) > now);
   const reasons: string[] = [];
   if (!linked) reasons.push('Chưa ghép FC.');
   if (!inspection) reasons.push('Chưa có biên bản kiểm định.');
   else if (failedLabels.length > 0) reasons.push(`Có hạng mục kiểm định không đạt chuẩn: ${failedLabels.join(', ')}.`);
   else if (!hasPassed) reasons.push('Biên bản kiểm định gần nhất chưa đạt.');
-  else if (!valid) reasons.push('Biên bản kiểm định đã hết hạn hoặc thiếu ngày hiệu lực.');
 
-  if (linked && valid) return { ready: true, label: 'Đạt chuẩn', reason: '' };
-  if (inspection && !valid) return { ready: false, label: 'Cần bảo trì', reason: reasons.join(' ') };
+  if (linked && hasPassed) return { ready: true, label: 'Đạt chuẩn', reason: '' };
+  if (inspection && !hasPassed) return { ready: false, label: 'Cần bảo trì', reason: reasons.join(' ') };
   if (!inspection) return { ready: false, label: 'Chưa kiểm định', reason: reasons.join(' ') };
   return { ready: false, label: 'Chưa ghép FC', reason: reasons.join(' ') };
 }

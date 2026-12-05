@@ -40,6 +40,15 @@ const DEFAULT_FIT_PADDING_PX = 36;
 const DEFAULT_FIT_MAX_ZOOM = 16;
 const SINGLE_POINT_MAX_ZOOM = 15;
 
+interface RouteLineState {
+  readonly data: FeatureCollection<LineString>;
+  readonly color: string;
+  readonly width: number;
+}
+
+const routeLineStates = new WeakMap<MapLibreMap, Map<string, RouteLineState>>();
+const routeStyleListeners = new WeakSet<MapLibreMap>();
+
 let pmtilesProtocolRegistered = false;
 const registeredCustomProtocols = new WeakSet<typeof addProtocol>();
 
@@ -240,6 +249,40 @@ export function createLocalGisMap(container: HTMLElement, options: LocalGisMapOp
   }
 }
 
+function applyRouteLine(map: MapLibreMap, id: string, state: RouteLineState): boolean {
+  try {
+    const existing = map.getSource<GeoJSONSource>(id);
+    if (existing) {
+      existing.setData(state.data);
+    } else {
+      map.addSource(id, { type: 'geojson', data: state.data });
+    }
+
+    const hasLayer = typeof map.getLayer === 'function' ? Boolean(map.getLayer(id)) : Boolean(existing);
+    if (!hasLayer) {
+      map.addLayer({
+        id,
+        type: 'line',
+        source: id,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': state.color,
+          'line-width': state.width,
+          'line-opacity': 0.9,
+          'line-dasharray': [2, 2],
+        },
+      });
+    } else if (typeof map.setPaintProperty === 'function') {
+      map.setPaintProperty(id, 'line-color', state.color);
+      map.setPaintProperty(id, 'line-width', state.width);
+    }
+    return true;
+  } catch {
+    // MapLibre chưa nạp xong stylesheet (style._loaded = false); sẽ tự vẽ lại khi style.load phát ra.
+    return false;
+  }
+}
+
 export function setLocalGisRouteLine(
   map: MapLibreMap,
   coordinates: readonly [number, number][],
@@ -247,19 +290,34 @@ export function setLocalGisRouteLine(
 ): void {
   const id = options.sourceId ?? DEFAULT_ROUTE_ID;
   const features: Feature<LineString>[] = coordinates.length > 1
-    ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [...coordinates] } }] : [];
-  const data: FeatureCollection<LineString> = { type: 'FeatureCollection', features };
-  const applyRoute = () => {
-    const existing = map.getSource<GeoJSONSource>(id);
-    if (existing) {
-      existing.setData(data);
-      return;
-    }
-    map.addSource(id, { type: 'geojson', data });
-    map.addLayer({ id, type: 'line', source: id, paint: { 'line-color': options.color ?? '#1d4f91', 'line-width': options.width ?? 3, 'line-opacity': 0.9, 'line-dasharray': [2, 2] } });
+    ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [...coordinates] } }]
+    : [];
+  const state: RouteLineState = {
+    data: { type: 'FeatureCollection', features },
+    color: options.color ?? '#1d4f91',
+    width: options.width ?? 3,
   };
-  if (map.isStyleLoaded()) applyRoute();
-  else map.once('style.load', applyRoute);
+
+  let statesById = routeLineStates.get(map);
+  if (!statesById) {
+    statesById = new Map<string, RouteLineState>();
+    routeLineStates.set(map, statesById);
+  }
+  statesById.set(id, state);
+
+  if (!routeStyleListeners.has(map) && typeof map.on === 'function') {
+    routeStyleListeners.add(map);
+    map.on('style.load', () => {
+      const saved = routeLineStates.get(map);
+      if (!saved) return;
+      for (const [routeId, routeState] of saved) {
+        applyRouteLine(map, routeId, routeState);
+      }
+    });
+  }
+
+  // Không dùng map.isStyleLoaded() vì trả false suốt lúc tải vector tile dù stylesheet đã sẵn sàng.
+  applyRouteLine(map, id, state);
 }
 
 export function fitLocalGisBounds(

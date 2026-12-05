@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { auditTime } from 'rxjs';
@@ -19,6 +19,7 @@ import { InspectorHome } from '../../components/inspector-home/inspector-home';
 import { MissionStatusOverview } from '../../components/mission-status-overview/mission-status-overview';
 import { RecentDefectsTable } from '../../components/recent-defects-table/recent-defects-table';
 import { TechnicianHome } from '../../components/technician-home/technician-home';
+import { sortRecentDefectsByPriority } from '../../data-access/monitor-api';
 import { MonitorStore } from '../../data-access/monitor-store';
 
 /**
@@ -65,6 +66,31 @@ export class Dashboard {
   protected readonly openMaintenanceCount = signal<number | null>(null);
   protected readonly totalMaintenanceCount = signal<number | null>(null);
   protected readonly pendingReviewCount = signal<number | null>(null);
+  private readonly confirmedSeverityMap = signal<
+    ReadonlyMap<string, { readonly isEmergency: boolean; readonly severity: number | null }>
+  >(new Map());
+
+  protected readonly recentDefectsView = computed(() => {
+    const page = this.store.recentDefects();
+    if (!page) return page;
+    const severityMap = this.confirmedSeverityMap();
+    const enriched = page.items.map((item) => {
+      if (item.isEmergency !== undefined || item.severity !== undefined || item.priority !== undefined) {
+        return item;
+      }
+      const confirmed = severityMap.get(item.id);
+      if (!confirmed) return item;
+      return {
+        ...item,
+        isEmergency: confirmed.isEmergency,
+        severity: confirmed.severity,
+      };
+    });
+    return {
+      ...page,
+      items: sortRecentDefectsByPriority(enriched),
+    };
+  });
 
   constructor() {
     if (!this.fieldFamily) {
@@ -151,6 +177,22 @@ export class Dashboard {
         error: (err: unknown) => {
           this.pendingReviewCount.set(null);
           this.toast.error(describeHttpError(err, 'Không thể tải chỉ số khuyết tật chờ thẩm định từ máy chủ.'));
+        },
+      });
+
+    this.anomalyApi
+      .listReviewed('Confirmed', { pageIndex: 1, pageSize: 100 })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (confirmed) => {
+          const map = new Map<string, { readonly isEmergency: boolean; readonly severity: number | null }>();
+          for (const item of confirmed.items) {
+            map.set(item.id, { isEmergency: item.isEmergency, severity: item.severity });
+          }
+          this.confirmedSeverityMap.set(map);
+        },
+        error: (err: unknown) => {
+          this.toast.error(describeHttpError(err, 'Không thể tải mức độ ưu tiên của sự cố đã xác nhận.'));
         },
       });
   }

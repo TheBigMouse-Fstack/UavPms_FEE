@@ -69,6 +69,10 @@ describe('InspectorHome', () => {
 
     expect(section(el, 'flying').querySelector('a.action-link')?.getAttribute('href')).toBe('/missions/m-flying');
     expect(section(el, 'completed').textContent).toContain('NV-004');
+    expect(section(el, 'completed').textContent).toContain('Hoàn thành');
+    expect(section(el, 'completed').textContent).not.toContain('Đã tạo nhiệm vụ');
+    expect(el.querySelector('.badge')).toBeNull();
+    expect(el.querySelectorAll('table.app-data-table').length).toBeGreaterThanOrEqual(3);
     expect(section(el, 'paused')).toBeNull();
   });
 

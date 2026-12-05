@@ -11,6 +11,7 @@ import { Mission } from '../../../../models/missions.models';
 import { InspectionFilters as Filters, InspectionRecord } from '../../../../models/monitor.models';
 
 type InspectionPage = PageResult<InspectionRecord>;
+import { DateInput } from '../../../../shared/components/date-input/date-input';
 import { Pagination } from '../../../../shared/components/pagination/pagination';
 import { describeHttpError } from '../../../../shared/errors/business-error-messages';
 import { parseVietnameseDateToIso } from '../../../../shared/utils/date-utils';
@@ -45,7 +46,7 @@ export const matchesMissionSearch = (record: InspectionRecord, search: string): 
 
 @Component({
   selector: 'app-inspection-history',
-  imports: [DatePipe, RouterLink, Pagination],
+  imports: [DatePipe, RouterLink, Pagination, DateInput],
   templateUrl: './inspection-history.html',
   styleUrl: './inspection-history.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -213,17 +214,13 @@ export class InspectionHistory implements OnDestroy {
     this.load(1);
   }
 
-  protected onFromDateEvent(event: Event): void {
-    const target = event.target as HTMLInputElement | null;
-    // <input type="date"> chỉ phát giá trị yyyy-MM-dd đầy đủ hoặc chuỗi rỗng, nên tải lại ngay.
-    this.fromDateInput.set(target?.value ?? '');
+  protected onFromDateChange(value: string): void {
+    this.fromDateInput.set(value);
     this.load(1);
   }
 
-  protected onToDateEvent(event: Event): void {
-    const target = event.target as HTMLInputElement | null;
-    // <input type="date"> chỉ phát giá trị yyyy-MM-dd đầy đủ hoặc chuỗi rỗng, nên tải lại ngay.
-    this.toDateInput.set(target?.value ?? '');
+  protected onToDateChange(value: string): void {
+    this.toDateInput.set(value);
     this.load(1);
   }
 

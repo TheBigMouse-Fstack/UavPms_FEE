@@ -13,6 +13,21 @@ const PUBLIC_AUTH_PATHS = [
   '/auth/refresh-token',
 ] as const;
 
+function isChangePasswordRejection(url: string, error: HttpErrorResponse): boolean {
+  if (!url.includes('/users/change-password') || error.status !== 401) {
+    return false;
+  }
+  const raw: unknown = error.error;
+  if (typeof raw === 'string') {
+    return raw.trim().length > 0;
+  }
+  if (typeof raw === 'object' && raw !== null) {
+    const body = raw as Record<string, unknown>;
+    return Boolean(body['message'] || body['errorCode'] || body['code'] || body['detail']);
+  }
+  return false;
+}
+
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(Auth);
   const router = inject(Router);
@@ -23,6 +38,10 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 
   return next(request).pipe(
     catchError((error: HttpErrorResponse) => {
+      if (isChangePasswordRejection(req.url, error)) {
+        // 401 từ API đổi mật khẩu kèm message/errorCode là lỗi từ chối mật khẩu hiện tại, không phải hết hạn JWT.
+        return throwError(() => error);
+      }
       if (error.status === 401 && !isPublicAuthRequest && (sentToken || auth.canSilentRefresh?.())) {
         const reason = auth.lastLogoutReason?.();
         if (reason === 'manual' || reason === 'account_status') {

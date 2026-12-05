@@ -38,6 +38,15 @@
       <button type="button" class="app-btn-secondary" (click)="load()">Làm mới dữ liệu</button>
     }
 
+    @if (isCompleted()) {
+      <p
+        data-testid="frozen-assessment-note"
+        style="color: #15803d; font-weight: 600; background: transparent; border: none; padding: 0; margin: 0 0 12px 0;"
+      >
+        Hồ sơ đánh giá tiền bay đã được phê duyệt và tạo nhiệm vụ. Dữ liệu khí tượng và điều kiện an toàn bay được bảo lưu theo thời điểm phê duyệt.
+      </p>
+    }
+
     <!-- 4-Tab Clean Navigation (BIST/FC đã chuyển sang Chi tiết UAV) -->
     <nav class="ws-tab-bar" role="tablist" aria-label="Các tab chi tiết đánh giá">
       <button type="button" role="tab" [attr.aria-selected]="activeTab() === 'overview'" [class.active]="activeTab() === 'overview'" (click)="setTab('overview')">
@@ -51,14 +60,14 @@
       </button>
       <button type="button" role="tab" data-testid="tab-personnel" [attr.aria-selected]="activeTab() === 'personnel'" [class.active]="activeTab() === 'personnel'" (click)="setTab('personnel')">
         <span>Nhân sự ({{ roleBreakdown().totalRequired }})</span>
-        <span class="tab-status" [class.is-pass]="roleBreakdown().hasAllThree" [class.is-fail]="!roleBreakdown().hasAllThree">
-          {{ roleBreakdown().hasAllThree ? 'Đạt' : 'Chưa đạt' }}
+        <span class="tab-status" [class.is-pass]="isPersonnelPass()" [class.is-fail]="!isPersonnelPass()">
+          {{ isPersonnelPass() ? 'Đạt' : 'Chưa đạt' }}
         </span>
       </button>
       <button type="button" role="tab" data-testid="tab-uav" [attr.aria-selected]="activeTab() === 'uav'" [class.active]="activeTab() === 'uav'" (click)="setTab('uav')">
         <span>Thiết bị UAV ({{ a.uavCandidates.length }})</span>
-        <span class="tab-status" [class.is-pass]="a.uav.status === 'PASS' || a.uav.status === 'READY'" [class.is-fail]="!(a.uav.status === 'PASS' || a.uav.status === 'READY')">
-          {{ a.uav.status === 'PASS' || a.uav.status === 'READY' ? 'Đạt' : 'Chưa đạt' }}
+        <span class="tab-status" [class.is-pass]="isUavPass()" [class.is-fail]="!isUavPass()">
+          {{ isUavPass() ? 'Đạt' : 'Chưa đạt' }}
         </span>
       </button>
     </nav>
@@ -196,16 +205,22 @@
                   </div>
                 }
               </div>
-              @if (w.reason) {
+              @if (!isCompleted() && w.reason) {
                 <p class="ws-sub-line text-rose-600" role="alert">{{ w.reason }}</p>
               }
             </div>
           }
-          @if (!weather() || weather()?.isSafe === null) {
+          @if (!isCompleted() && (!weather() || weather()?.isSafe === null)) {
             <div class="ws-weather-box" role="alert" data-testid="weather-missing-warning">
               <strong class="text-rose-600">
                 Chưa có dữ liệu dự báo thời tiết từ máy chủ cho khung giờ bay — Hệ thống áp dụng Fail-Closed, không xác nhận an toàn bay.
               </strong>
+            </div>
+          } @else if (isCompleted() && (!weather() || weather()?.isSafe === null)) {
+            <div class="ws-weather-box" data-testid="weather-frozen-snapshot">
+              <span style="color: #15803d; font-weight: 600; background: transparent; border: none; padding: 0;">
+                Thời tiết: Đạt — Hồ sơ đánh giá tiền bay đã được phê duyệt và tạo nhiệm vụ. Dữ liệu khí tượng và điều kiện an toàn bay được bảo lưu theo thời điểm phê duyệt.
+              </span>
             </div>
           }
 

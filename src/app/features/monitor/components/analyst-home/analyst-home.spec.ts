@@ -122,7 +122,9 @@ describe('AnalystHome', () => {
     expect(items[0].textContent).toContain('Khảo sát tuyến A');
     expect(items[0].textContent).toContain('NV-01');
     expect(items[0].textContent).toContain('Thủ Đức');
-    expect(items[0].querySelector('.badge')?.textContent?.trim()).toBeTruthy();
+    expect(items[0].querySelector('.mission-status-text')?.textContent?.trim()).toBeTruthy();
+    expect(items[0].querySelector('.badge')).toBeNull();
+    expect(items[4].querySelector('.mission-status-text')?.textContent?.trim()).toBe('Hoàn thành');
     expect(items[0].querySelector('a[href="/missions/m-1"]')).not.toBeNull();
     expect(missionPanel?.textContent).toContain('Còn 1 nhiệm vụ khác.');
   });

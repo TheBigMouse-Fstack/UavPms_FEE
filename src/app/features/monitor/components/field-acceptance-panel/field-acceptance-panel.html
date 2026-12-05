@@ -5,13 +5,30 @@
     <header>
       <h2>Chờ tôi xác nhận <span class="group-count">{{ awaiting().length }}</span></h2>
     </header>
-    <ul class="item-list">
-      @for (mission of awaiting(); track mission.id) {
-        <li class="item">
-          <p class="item-title">{{ mission.title || mission.missionCode }}</p>
-          <a class="action-link" [routerLink]="link(mission)">Xem và xác nhận</a>
-        </li>
-      }
-    </ul>
+    <div class="table-scroll">
+      <table class="app-data-table">
+        <caption class="sr-only">Nhiệm vụ chờ tôi xác nhận</caption>
+        <thead>
+          <tr>
+            <th>Mã nhiệm vụ</th>
+            <th>Tên nhiệm vụ</th>
+            <th>Khu vực</th>
+            <th class="col-center">Thao tác</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (mission of awaiting(); track mission.id) {
+            <tr class="item">
+              <td class="table-code">{{ mission.missionCode || '—' }}</td>
+              <td class="table-title">{{ mission.title || mission.missionCode }}</td>
+              <td>{{ mission.regionName || '—' }}</td>
+              <td class="col-center">
+                <a class="app-btn-action action-link" [routerLink]="link(mission)">Xem và xác nhận</a>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
   </section>
 }

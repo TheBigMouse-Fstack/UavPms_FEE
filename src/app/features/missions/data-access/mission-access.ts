@@ -39,8 +39,9 @@ export const canManageMission = (role: RoleInput): boolean => isManagerRole(role
 /** Start/complete flight, media, flight log, incidents, communications: SystemAdmin, Manager and Inspector. */
 export const canOperateFlight = (role: RoleInput): boolean => isManagerRole(role) || isInspectorRole(role);
 
-/** `POST /missions/{id}/media` is open to SystemAdmin, Manager and Inspector. */
-export const canUploadMissionMedia = canOperateFlight;
+/** `POST /missions/{id}/media` mở cho SystemAdmin, Manager, Inspector và Analyst thuộc nhiệm vụ. */
+export const canUploadMissionMedia = (role: RoleInput): boolean =>
+  isManagerRole(role) || isInspectorRole(role) || isAnalystRole(role);
 
 /** SystemAdmin and an assigned Analyst can change the review decision. */
 export const canReviewDetections = (role: RoleInput): boolean => isAdminRole(role) || isAnalystRole(role);
@@ -49,8 +50,8 @@ export const canReviewDetections = (role: RoleInput): boolean => isAdminRole(rol
 export const canOpenPreMissionAssessment = (role: RoleInput): boolean =>
   isManagerRole(role) || isInspectorRole(role) || isTechnicianRole(role);
 
-/** Route `/maintenance/:id` allows Admin, Manager, Technician and MaintenanceTechnician. */
-export const canOpenMaintenanceTicket = (role: RoleInput): boolean => isManagerRole(role) || isTechnicianRole(role);
+/** Route `/maintenance/:id` mở xem cho mọi vai trò hợp lệ (chỉ Admin/Manager/Technician có thao tác ghi). */
+export const canOpenMaintenanceTicket = (role: RoleInput): boolean => Boolean((role ?? '').toString().trim());
 
 /** `GET /users` is SystemAdmin only; `GET /users/assignable` is SystemAdmin and Manager. */
 export const userDirectorySource = (role: RoleInput): 'all' | 'assignable' | 'none' => {
@@ -72,10 +73,27 @@ export const findMyAssignment = (mission: Mission | null | undefined, userId: st
 export const canViewMission = (mission: Mission, role: RoleInput, userId: string | null | undefined): boolean =>
   canViewAllMissions(role) || Boolean(findMyAssignment(mission, userId));
 
+/** Trả về true nếu nhiệm vụ đã sang trạng thái Ready hoặc chính Phi công đang đăng nhập đã check-in. */
+export const hasUserCheckedIn = (
+  mission: Mission | null | undefined,
+  userId: string | null | undefined,
+): boolean => {
+  if (!mission) return false;
+  if (mission.status.trim().toLowerCase() === 'ready') return true;
+  return Boolean(findMyAssignment(mission, userId)?.checkedInAt);
+};
+
 export const canCheckInMission = (mission: Mission | null, role: RoleInput, userId: string | null | undefined): boolean =>
-  role === 'Inspector' && !!userId && (mission?.team ?? []).some(
-    (member) => member.userId === userId && member.assignmentRole === 'INSPECTOR' &&
-      member.status !== 'Revoked' && member.responseStatus !== 'REPLACED' && member.responseStatus !== 'CANCELLED',
+  role === 'Inspector' &&
+  !!userId &&
+  !hasUserCheckedIn(mission, userId) &&
+  (mission?.team ?? []).some(
+    (member) =>
+      member.userId === userId &&
+      member.assignmentRole === 'INSPECTOR' &&
+      member.status !== 'Revoked' &&
+      member.responseStatus !== 'REPLACED' &&
+      member.responseStatus !== 'CANCELLED',
   );
 
 export const isConfirmationDeadlineExpired = (mission: Mission | null, now: number): boolean =>

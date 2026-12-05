@@ -1,8 +1,13 @@
 form {
   display: grid;
-  grid-template-columns: 1.4fr repeat(3, minmax(130px, 1fr));
+  grid-template-columns: 1.4fr repeat(3, minmax(140px, 1fr));
   align-items: end;
   gap: 10px;
+}
+
+app-date-input {
+  --date-input-height: 28px;
+  --date-input-font-size: 11.5px;
 }
 
 label {

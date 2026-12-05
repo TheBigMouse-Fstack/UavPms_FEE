@@ -4,7 +4,7 @@ import {
   attachLocalPmtilesFallback, buildLocalBasemapStyle, buildLocalGisStyle, buildLocalSchematicStyle,
   createLocalGisMap, ensurePmtilesProtocolRegistered, filterValidCoordinates, isLocalOnlyMapUrl,
   isValidCoordinate, isWithinEvnspcCoverage, LOCAL_GLYPHS_URL, LOCAL_PMTILES_URL,
-  resolveLocalMapMode, transformLocalMapRequest,
+  resolveLocalMapMode, setLocalGisRouteLine, transformLocalMapRequest,
 } from './local-gis';
 
 const EXTERNAL_HTTP_PATTERN = /https?:\/\//i;
@@ -166,5 +166,111 @@ describe('local-gis (FE-REQ-004a)', () => {
     expect(createLocalGisMap(container, { mode: 'pmtiles', onFallbackToSchematic: onWebGlFallback })).toBeNull();
     expect(container.dataset['gisFallback']).toBe('schematic');
     expect(onWebGlFallback).toHaveBeenCalledTimes(1);
+  });
+});
+
+function createFakeRouteMap(initialStyleReady: boolean) {
+  let styleReady = initialStyleReady;
+  const sources = new Map<string, { data: unknown; setData: ReturnType<typeof vi.fn> }>();
+  const layers = new Map<string, Record<string, unknown>>();
+  const listeners = new Map<string, (() => void)[]>();
+
+  const map = {
+    isStyleLoaded: vi.fn(() => false),
+    getSource: vi.fn((id: string) => sources.get(id)),
+    addSource: vi.fn((id: string, spec: { data: unknown }) => {
+      if (!styleReady) throw new Error('Style is not done loading.');
+      const entry = {
+        data: spec.data,
+        setData: vi.fn((next: unknown) => {
+          entry.data = next;
+        }),
+      };
+      sources.set(id, entry);
+    }),
+    getLayer: vi.fn((id: string) => layers.get(id)),
+    addLayer: vi.fn((layer: Record<string, unknown>) => {
+      if (!styleReady) throw new Error('Style is not done loading.');
+      layers.set(String(layer['id']), layer);
+    }),
+    setPaintProperty: vi.fn(),
+    on: vi.fn((event: string, handler: () => void) => {
+      const list = listeners.get(event) ?? [];
+      list.push(handler);
+      listeners.set(event, list);
+    }),
+    setStyleReady(ready: boolean) {
+      styleReady = ready;
+    },
+    wipeStyle() {
+      sources.clear();
+      layers.clear();
+    },
+    emit(event: string) {
+      for (const handler of listeners.get(event) ?? []) handler();
+    },
+  };
+
+  return { map, sources, layers };
+}
+
+describe('setLocalGisRouteLine', () => {
+  const p1: [number, number] = [106.7, 10.78];
+  const p2: [number, number] = [106.71, 10.79];
+  const p3: [number, number] = [106.72, 10.8];
+
+  it('draws and updates the dashed line immediately even when map.isStyleLoaded() is false', () => {
+    const { map, sources, layers } = createFakeRouteMap(true);
+    const mapArg = map as unknown as MapLibreMap;
+
+    setLocalGisRouteLine(mapArg, [p1, p2], { color: '#1d4f91', width: 3 });
+
+    expect(map.addSource).toHaveBeenCalledTimes(1);
+    expect(map.addLayer).toHaveBeenCalledTimes(1);
+    const layer = layers.get('uav-local-route') as { paint?: Record<string, unknown> } | undefined;
+    expect(layer?.paint?.['line-dasharray']).toEqual([2, 2]);
+    expect(layer?.paint?.['line-color']).toBe('#1d4f91');
+
+    setLocalGisRouteLine(mapArg, [p2, p3]);
+    expect(map.addSource).toHaveBeenCalledTimes(1);
+    expect(sources.get('uav-local-route')?.setData).toHaveBeenCalledTimes(1);
+    const updatedData = sources.get('uav-local-route')?.data as { features: { geometry: { coordinates: unknown[] } }[] };
+    expect(updatedData.features[0].geometry.coordinates).toEqual([p2, p3]);
+  });
+
+  it('waits for style.load when stylesheet is not ready and applies only the latest coordinates', () => {
+    const { map, sources, layers } = createFakeRouteMap(false);
+    const mapArg = map as unknown as MapLibreMap;
+
+    setLocalGisRouteLine(mapArg, []);
+    setLocalGisRouteLine(mapArg, [p1, p2]);
+    expect(sources.size).toBe(0);
+    expect(layers.size).toBe(0);
+
+    map.setStyleReady(true);
+    map.emit('style.load');
+
+    expect(layers.has('uav-local-route')).toBe(true);
+    const appliedData = sources.get('uav-local-route')?.data as { features: { geometry: { coordinates: unknown[] } }[] };
+    expect(appliedData.features).toHaveLength(1);
+    expect(appliedData.features[0].geometry.coordinates).toEqual([p1, p2]);
+  });
+
+  it('re-applies the latest dashed route on subsequent style.load after setStyle without duplicate listeners', () => {
+    const { map, sources, layers } = createFakeRouteMap(true);
+    const mapArg = map as unknown as MapLibreMap;
+
+    setLocalGisRouteLine(mapArg, [p1, p2]);
+    setLocalGisRouteLine(mapArg, [p1, p2, p3]);
+    expect(map.on).toHaveBeenCalledTimes(1);
+
+    map.wipeStyle();
+    expect(sources.size).toBe(0);
+    expect(layers.size).toBe(0);
+
+    map.emit('style.load');
+    expect(layers.has('uav-local-route')).toBe(true);
+    const restoredData = sources.get('uav-local-route')?.data as { features: { geometry: { coordinates: unknown[] } }[] };
+    expect(restoredData.features[0].geometry.coordinates).toEqual([p1, p2, p3]);
   });
 });

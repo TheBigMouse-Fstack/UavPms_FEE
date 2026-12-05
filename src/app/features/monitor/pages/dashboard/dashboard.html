@@ -117,7 +117,7 @@
                   <h2 id="mgr-recent-defects-title">Sự cố gần đây trên toàn hệ thống</h2>
                   <a routerLink="/inspections">Xem tất cả kiểm tra →</a>
                 </header>
-                @if (store.recentDefects(); as defects) {
+                @if (recentDefectsView(); as defects) {
                   @if (defects.items.length) {
                     <app-recent-defects-table [data]="defects" (pageChanged)="store.loadDashboard($event)" />
                   } @else {

@@ -6,11 +6,22 @@
         <span class="separator">/</span>
         <strong>Phiếu bảo trì</strong>
       </nav>
-      <h1>{{ isManager() ? 'Phiếu bảo trì' : 'Phiếu bảo trì của tôi' }}</h1>
+      <h1>{{ usesMyTasks() ? 'Phiếu bảo trì của tôi' : 'Phiếu bảo trì' }}</h1>
     </div>
   </header>
 
   <section class="app-filter-bar" role="search" aria-label="Lọc phiếu bảo trì">
+    <div class="filter-search">
+      <input
+        id="maintenance-search"
+        type="search"
+        [value]="searchInput()"
+        (input)="onSearchEvent($event)"
+        placeholder="Tìm theo mã phiếu, sự cố, mã cột, kỹ thuật viên"
+        aria-label="Tìm theo mã phiếu, sự cố, mã cột, kỹ thuật viên"
+      />
+    </div>
+
     <label class="filter-field" for="maintenance-status">
       <span class="filter-label">Trạng thái</span>
       <select id="maintenance-status" [value]="statusFilter()" (change)="onStatusEvent($event)">
@@ -103,7 +114,13 @@
           } @else if (!pagedRows().length) {
             <tr>
               <td colspan="8" class="app-empty-cell">
-                {{ hasFilters() ? 'Không có phiếu phù hợp với bộ lọc.' : isManager() ? 'Chưa có phiếu bảo trì nào.' : 'Bạn chưa được giao phiếu bảo trì nào.' }}
+                @if (hasFilters()) {
+                  Không có phiếu phù hợp với bộ lọc.
+                } @else if (usesMyTasks()) {
+                  Bạn chưa được giao phiếu bảo trì nào.
+                } @else {
+                  Chưa có phiếu bảo trì nào.
+                }
               </td>
             </tr>
           } @else {
@@ -128,7 +145,14 @@
                   </span>
                 </td>
                 <td class="col-center">
-                  <span [class]="statusColorClass(ticket.status)">
+                  <span
+                    [class]="statusColorClass(ticket.status)"
+                    [style.color]="ticket.status === 'Cancelled' ? '#b91c1c' : null"
+                    [style.font-weight]="'600'"
+                    [style.background]="'transparent'"
+                    [style.border]="'none'"
+                    [style.padding]="'0'"
+                  >
                     {{ statusLabel(ticket.status) }}
                   </span>
                 </td>

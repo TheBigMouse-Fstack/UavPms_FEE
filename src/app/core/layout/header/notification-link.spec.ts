@@ -22,19 +22,20 @@ describe('notificationLink', () => {
     expect(notificationLink(mission('MISSION_CONFIRMATION_OVERDUE', 'Mission'), 'SystemAdmin')?.commands).toEqual(['/missions', 'm1']);
   });
 
-  it('opens maintenance tickets only for roles allowed on /maintenance', () => {
+  it('opens maintenance tickets for every backend role allowed on /maintenance', () => {
     const ticket = { type: 'MAINTENANCE_ASSIGNED', referenceType: 'MaintenanceTicket', referenceId: 't1' };
     expect(notificationLink(ticket, 'MaintenanceTechnician')?.commands).toEqual(['/maintenance', 't1']);
     expect(notificationLink(ticket, 'Manager')?.commands).toEqual(['/maintenance', 't1']);
-    expect(notificationLink(ticket, 'Inspector')).toBeNull();
+    expect(notificationLink(ticket, 'Inspector')?.commands).toEqual(['/maintenance', 't1']);
+    expect(notificationLink(ticket, 'Analyst')?.commands).toEqual(['/maintenance', 't1']);
   });
 
-  it('opens detected anomalies only for reviewers', () => {
+  it('opens detected anomalies for every backend role allowed on /ai-review', () => {
     const anomaly = { type: 'CriticalAlert', referenceType: 'DetectedAnomaly', referenceId: 'a1' };
     expect(notificationLink(anomaly, 'Analyst')?.commands).toEqual(['/ai-review', 'a1']);
     expect(notificationLink(anomaly, 'Manager')?.commands).toEqual(['/ai-review', 'a1']);
-    expect(notificationLink(anomaly, 'Inspector')).toBeNull();
-    expect(notificationLink(anomaly, 'Technician')).toBeNull();
+    expect(notificationLink(anomaly, 'Inspector')?.commands).toEqual(['/ai-review', 'a1']);
+    expect(notificationLink(anomaly, 'Technician')?.commands).toEqual(['/ai-review', 'a1']);
 
     // Fallback to queue list when referenceId is empty or empty GUID
     const emptyGuidAnomaly = { type: 'NewDetections', referenceType: 'DetectedAnomaly', referenceId: '00000000-0000-0000-0000-000000000000' };

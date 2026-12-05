@@ -15,6 +15,8 @@ const MAX_DEDUPE_CACHE_SIZE = 500;
 const MISSION_GROUP_PREFIX = 'mission_';
 const ASSESSMENT_GROUP_PREFIX = 'assessment_';
 const MAINTENANCE_GROUP_PREFIX = 'maintenance_';
+const MISSION_REMINDER_NOTIFICATION_TYPE = 'MISSION_REMINDER';
+const MISSION_REFERENCE_TYPE = 'Mission';
 
 export type AiAnalysisRealtimeStatus = 'Pending' | 'Evaluating' | 'Completed' | 'Failed' | string;
 
@@ -117,7 +119,9 @@ export type MaintenanceRealtimeEventType =
   | 'UPDATED'
   | 'STATUS_CHANGED'
   | 'PROOF_UPLOADED'
-  | 'CLOSED';
+  | 'REPORT_SUBMITTED'
+  | 'CLOSED'
+  | 'CANCELLED';
 
 export interface MaintenanceRealtimeEvent {
   readonly ticketId: string;
@@ -165,6 +169,9 @@ export class NotificationsRealtime {
     const cleanId = normalizeGroupId(missionId, MISSION_GROUP_PREFIX);
     if (!cleanId) return;
     this.activeMissionGroups.add(cleanId);
+    if (!this.connection || this.connection.state === HubConnectionState.Disconnected) {
+      this.connect();
+    }
     if (this.connection && this.connection.state === HubConnectionState.Connected) {
       this.connection.invoke('JoinMissionGroup', cleanId).catch(() => undefined);
       this.connection.invoke('JoinMission', cleanId).catch(() => undefined);
@@ -418,6 +425,7 @@ export class NotificationsRealtime {
       if (parsed.type.startsWith('MAINTENANCE_')) {
         emitMaintenance(maintenanceTypeFromLifecycle(parsed.type), payload);
       }
+      return parsed;
     };
 
     connection.on('MissionLifecycleEvent', (payload: unknown) => {
@@ -472,7 +480,16 @@ export class NotificationsRealtime {
     connection.on('MissionResumed', (payload: unknown) => emitLifecycle('RESUMED', payload));
     connection.on('MissionCancelled', (payload: unknown) => emitLifecycle('CANCELLED', payload));
     connection.on('MissionCommunicationReceived', (payload: unknown) => emitLifecycle('COMMUNICATION', payload));
-    connection.on('MissionReminderSent', (payload: unknown) => emitLifecycle('REMINDER', payload));
+    connection.on('MissionReminderSent', (payload: unknown) => {
+      const reminder = emitLifecycle('REMINDER', payload);
+      const notification = normalizeNotification(payload);
+      this.handleIncomingNotification({
+        ...notification,
+        type: MISSION_REMINDER_NOTIFICATION_TYPE,
+        referenceType: MISSION_REFERENCE_TYPE,
+        referenceId: notification.referenceId || reminder.missionId || undefined,
+      });
+    });
     connection.on('MissionConfirmationOverdue', (payload: unknown) => emitLifecycle('OVERDUE', payload));
     connection.on('MissionUpdated', (payload: unknown) => emitLifecycle('CONFIRMED', payload));
     connection.on('ReceiveMissionUpdated', (payload: unknown) => emitLifecycle('CONFIRMED', payload));
@@ -502,7 +519,11 @@ export class NotificationsRealtime {
     connection.on('MaintenanceTicketDueDateExtended', (payload: unknown) => emitMaintenance('UPDATED', payload));
     connection.on('MaintenanceTicketStatusChanged', (payload: unknown) => emitMaintenance('STATUS_CHANGED', payload));
     connection.on('MaintenanceProofUploaded', (payload: unknown) => emitMaintenance('PROOF_UPLOADED', payload));
+    connection.on('ReceiveMaintenanceProofUploaded', (payload: unknown) => emitMaintenance('PROOF_UPLOADED', payload));
+    connection.on('MaintenanceReportSubmitted', (payload: unknown) => emitMaintenance('REPORT_SUBMITTED', payload));
+    connection.on('ReceiveMaintenanceReportSubmitted', (payload: unknown) => emitMaintenance('REPORT_SUBMITTED', payload));
     connection.on('MaintenanceTicketClosed', (payload: unknown) => emitMaintenance('CLOSED', payload));
+    connection.on('MaintenanceTicketCancelled', (payload: unknown) => emitMaintenance('CANCELLED', payload));
     connection.on('MaintenanceTicketDeleted', (payload: unknown) => emitMaintenance('CLOSED', payload));
     connection.on('EmergencyAlert', (payload: unknown) => emitLifecycle('EMERGENCY_ALERT', payload));
     connection.on('EmergencyAlertTriggered', (payload: unknown) => emitLifecycle('EMERGENCY_ALERT', payload));
@@ -583,7 +604,9 @@ const lifecycleTypeFromText = (text: string): MissionLifecycleEventType | null =
   if (key === 'checkedin' || key === 'ready') return 'CHECKED_IN';
   if (key === 'started' || key === 'inprogress') return 'STARTED';
   if (key === 'completed') return 'COMPLETED';
-  if (key === 'confirmed') return 'CONFIRMED';
+  if (key === 'confirmed' || key === 'accepted' || key === 'assignmentaccepted') return 'CONFIRMED';
+  if (key === 'dispatched' || key === 'created' || key === 'assigned') return 'DISPATCHED';
+  if (key === 'reminder' || key === 'remindersent') return 'REMINDER';
   if (key === 'overdue' || key === 'confirmationoverdue') return 'OVERDUE';
   return null;
 };
@@ -703,7 +726,9 @@ function normalizeAssessmentRealtimeEvent(
 function maintenanceTypeFromLifecycle(type: string): MaintenanceRealtimeEventType {
   if (type.includes('CREATED')) return 'CREATED';
   if (type.includes('ASSIGNED')) return 'ASSIGNED';
+  if (type.includes('CANCEL')) return 'CANCELLED';
   if (type.includes('CLOSED')) return 'CLOSED';
+  if (type.includes('REPORT') || type.includes('SUBMIT')) return 'REPORT_SUBMITTED';
   if (type.includes('PROOF')) return 'PROOF_UPLOADED';
   if (type.includes('STATUS')) return 'STATUS_CHANGED';
   return 'UPDATED';
@@ -721,7 +746,9 @@ function resolveMaintenanceEventType(
     upper === 'UPDATED' ||
     upper === 'STATUS_CHANGED' ||
     upper === 'PROOF_UPLOADED' ||
-    upper === 'CLOSED'
+    upper === 'REPORT_SUBMITTED' ||
+    upper === 'CLOSED' ||
+    upper === 'CANCELLED'
   ) {
     return upper;
   }

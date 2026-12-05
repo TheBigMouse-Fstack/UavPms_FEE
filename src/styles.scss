@@ -169,6 +169,16 @@ textarea {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+
+  .step-icon.spinner svg,
+  .pipe-step-icon.spinner,
+  .session-gate-spinner,
+  .spinner,
+  .anticon-spin {
+    animation-duration: 1.1s !important;
+    animation-timing-function: linear !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 
 /* =============================================================

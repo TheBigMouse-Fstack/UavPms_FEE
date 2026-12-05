@@ -5,6 +5,8 @@
 
 | Req ID | Source & Date | Priority | Status | Agreed Test List (Gate 5) | Story / Spec | Pull Request | Author (Human / Agent) | Named Approver | Release |
 |---|---|---|---|---|---|---|---|---|---|
+| `FE-REQ-009` | Yêu cầu chủ dự án (2026-12-05) | P1 | `confirmed` | [Tiêu chí](./FE-REQ-009-mission-completion-report/acceptance.md) | [Đặc tả](./FE-REQ-009-mission-completion-report/spec.md) | *working tree* | Human + AI-Assisted | Independent Judge + Human Owner | *pending* |
+| `FE-REQ-010` | Yêu cầu chủ dự án (2026-12-05) | P1 | `implemented` | [Tiêu chí](./FE-REQ-010-telemetry-lifecycle/acceptance.md) + `mission-detail.spec.ts` | [Đặc tả](./FE-REQ-010-telemetry-lifecycle/spec.md) | *working tree* | Human + AI-Assisted | Independent Judge + Human Owner | *pending* |
 | `REQ-MF01` | `docs/mainflows/MF01_v2.0_FE_PreMission_Readiness.md` | P0 | `confirmed` | `e2e/pre-mission-readiness.spec.ts` | [MF01 Spec](../docs/mainflows/MF01_v2.0_FE_PreMission_Readiness.md) | *baseline* | Human + AI-Assisted | *TBD* | `v2.0` |
 | `REQ-MF02` | `docs/mainflows/MF02_v2.0_FE_Create_Assign_Mission.md` | P0 | `confirmed` | `e2e/mission-spatial-selection.spec.ts` | [MF02 Spec](../docs/mainflows/MF02_v2.0_FE_Create_Assign_Mission.md) | *baseline* | Human + AI-Assisted | *TBD* | `v2.0` |
 | `REQ-001` | AI-Native Step 2 Pilot (2026-11-26) | P1 | `confirmed` | [acceptance.md](./REQ-001-reports-hardening/acceptance.md) + `reports-page.spec.ts` | [REQ-001 Spec](./REQ-001-reports-hardening/spec.md) | *working tree (Small Batch)* | AI Agent + Human | Independent Judge + Human Owner | *pending* |

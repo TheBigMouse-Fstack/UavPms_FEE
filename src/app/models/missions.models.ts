@@ -45,7 +45,10 @@ export const MISSION_STATUSES: readonly MissionStatus[] = [
 ];
 
 export function missionStatusLabel(status: string | null | undefined): string {
-  return statusLabel(normalizeMissionStatus(status));
+  const normalized = normalizeMissionStatus(status);
+  // Trạng thái Completed trên màn hình Mission là "Hoàn thành", tách biệt với "Đã tạo nhiệm vụ" ở Pre-Mission.
+  if (normalized === 'Completed') return 'Hoàn thành';
+  return statusLabel(normalized);
 }
 
 /**
@@ -104,16 +107,39 @@ export interface MissionCommunicationLog {
   readonly senderId: string;
   readonly senderName: string;
   readonly senderRole: 'MANAGER' | 'INSPECTOR' | 'ANALYST' | 'TECHNICIAN' | 'SYSTEM';
-  readonly type: 'DISPATCH' | 'CONFIRM' | 'POSTPONE' | 'SUSPEND' | 'RESUME' | 'CANCEL' | 'REMINDER' | 'MESSAGE' | 'START' | 'COMPLETE';
+  readonly type:
+    | 'DISPATCH'
+    | 'CONFIRM'
+    | 'POSTPONE'
+    | 'SUSPEND'
+    | 'RESUME'
+    | 'CANCEL'
+    | 'REMINDER'
+    | 'MESSAGE'
+    | 'START'
+    | 'COMPLETE';
   readonly content: string;
   readonly timestamp: string;
   readonly metadata?: Record<string, unknown>;
 }
 
 /** Vai trò phân công trong nhiệm vụ (`assignmentRole`). */
-export type MissionOperationalRole = 'INSPECTOR' | 'ANALYST' | 'TECHNICIAN' | 'PILOT' | 'CO_PILOT' | 'OBSERVER' | string;
+export type MissionOperationalRole =
+  | 'INSPECTOR'
+  | 'ANALYST'
+  | 'TECHNICIAN'
+  | 'PILOT'
+  | 'CO_PILOT'
+  | 'OBSERVER'
+  | string;
 
-export type AssignmentResponseStatus = 'PENDING' | 'ACCEPTED' | 'POSTPONED' | 'REPLACED' | 'CANCELLED' | string;
+export type AssignmentResponseStatus =
+  | 'PENDING'
+  | 'ACCEPTED'
+  | 'POSTPONED'
+  | 'REPLACED'
+  | 'CANCELLED'
+  | string;
 
 /** `GET /missions/{id}/assignments` (`MissionAssignmentsOverviewDto`). */
 export interface MissionAssignmentsOverview {
@@ -125,7 +151,29 @@ export interface MissionAssignmentsOverview {
   readonly assignments: readonly MissionAssignment[];
 }
 
-/** `GET /missions/{id}/detections` (`MissionDetectionDto`). */
+/**
+ * Một tệp ảnh/video đã lưu của nhiệm vụ (`InspectionReportDto` của `GET /inspections/mission/{id}`).
+ * Trường BE không trả hoặc không hợp lệ để `null`.
+ */
+export interface MissionSavedMedia {
+  readonly id: string;
+  readonly kind: 'image' | 'video' | null;
+  /** Chỉ giữ URL từ trang, API hoặc kho media đã cấu hình (`trustedMediaOrigins`); URL lạ để `null`. */
+  readonly fileUrl: string | null;
+  /** `validationStatus` viết thường: `pending`, `pendingreview`, `confirmed`, `rejected`... */
+  readonly validationStatus: string;
+  readonly capturedAt: string | null;
+  readonly createdAt: string | null;
+  readonly detectedCount: number;
+}
+
+/** `GET /inspections/mission/{id}`: trạng thái từng tệp và danh sách tệp đã lưu (mới nhất trước). */
+export interface MissionMediaReviewSnapshot {
+  readonly statuses: ReadonlyMap<string, string>;
+  readonly hasIncompleteRows: boolean;
+  readonly files: readonly MissionSavedMedia[];
+}
+
 export interface MissionBackendDetection extends BaseAuditableEntity {
   readonly id: string;
   readonly missionId: string;
@@ -325,6 +373,45 @@ export interface CreateMissionFromAssessmentRequest {
   readonly confirmationDeadline?: string | null;
   /** Chỉ thị của quản lý, gửi kèm thông báo `MISSION_DISPATCH` (tối đa 2.000 ký tự). */
   readonly managerInstructions?: string | null;
+  /**
+   * Khi `true`, BE lưu nhiệm vụ ở `Draft`: được phép thiếu người/UAV, chưa khóa lịch, hồ sơ vẫn READY, chưa báo ai.
+   * Gửi xác nhận sau qua `POST /missions/{id}/dispatch`.
+   */
+  readonly saveAsDraft?: boolean;
+}
+
+/** Body của `PUT /missions/{id}/draft`: cùng trường như lúc tạo, trừ hồ sơ (nháp luôn gắn hồ sơ đã chọn). */
+export interface UpdateDraftMissionRequest {
+  readonly title: string;
+  readonly description?: string | null;
+  readonly personnel: readonly MissionPersonnelAssignment[];
+  readonly droneIds: readonly string[];
+  readonly priority: MissionPriority;
+  readonly objective: InspectionObjective;
+  readonly priorityDefects?: readonly string[] | null;
+  readonly emergencyReason?: string | null;
+  readonly isImmediate: boolean;
+  readonly confirmationDeadline?: string | null;
+  readonly managerInstructions?: string | null;
+}
+
+/** Nội dung nhiệm vụ nháp (`GET /missions/{id}/draft`, `DraftMissionDto`) để mở lại form sửa. */
+export interface DraftMission {
+  readonly missionId: string;
+  readonly missionCode: string;
+  readonly assessmentId: string;
+  readonly title: string;
+  readonly description: string | null;
+  readonly personnel: readonly MissionPersonnelAssignment[];
+  /** UAV chính đứng đầu danh sách. */
+  readonly droneIds: readonly string[];
+  readonly priority: MissionPriority;
+  readonly objective: InspectionObjective;
+  readonly priorityDefects: readonly string[];
+  readonly emergencyReason: string | null;
+  readonly isImmediate: boolean;
+  readonly confirmationDeadline: string | null;
+  readonly managerInstructions: string | null;
 }
 
 /** Nhiệm vụ vừa tạo (backend trả về thực thể nhiệm vụ). */

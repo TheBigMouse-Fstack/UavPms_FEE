@@ -15,6 +15,9 @@ export interface RecentDefect {
   readonly defectType: string;
   readonly detectedAt: string;
   readonly imageUrl?: string;
+  readonly isEmergency?: boolean | null;
+  readonly severity?: number | string | null;
+  readonly priority?: string | null;
 }
 
 export interface DefectStatistic {

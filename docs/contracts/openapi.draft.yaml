@@ -20,9 +20,15 @@ paths:
                 $ref: '#/components/schemas/PreMissionAssessmentDetail'
   /api/v1/pre-mission-assessments/{id}/re-evaluate:
     post:
-      summary: Đánh giá lại hồ sơ và lấy dự báo thời tiết mới theo khung giờ bay
+      summary: Đánh giá lại hồ sơ (cho phép cập nhật vùng, ngày bay, danh sách cột, định mức nhân sự/UAV) và lấy dự báo thời tiết mới
       parameters:
         - $ref: '#/components/parameters/AssessmentId'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssessmentReEvaluateRequest'
       responses:
         '200':
           description: Hồ sơ sau khi đánh giá lại, gồm `weather` mới.
@@ -55,17 +61,41 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateMissionRequest'
+      description: >-
+        Body có thêm `saveAsDraft: boolean` (mặc định false). Khi true: Mission ở `Draft`, cho phép thiếu người/UAV,
+        UAV ghi booking `Draft` (không khóa lịch), hồ sơ vẫn `READY` nhưng `completedMissionId` trỏ tới nháp,
+        không gửi thông báo. Hồ sơ đã có nháp → `409 ASSESSMENT_DRAFT_EXISTS`.
       responses:
         '201':
-          description: Mission được tạo và chuyển PendingAcceptance.
+          description: Mission được tạo và chuyển PendingAcceptance (hoặc `Draft` khi `saveAsDraft = true`).
         '400':
           description: Sai định mức role, một user giữ nhiều role, hoặc có isRequired khác true.
         '409':
-          description: UAV hoặc nhân sự trùng lịch.
+          description: UAV hoặc nhân sự trùng lịch; `ASSESSMENT_DRAFT_EXISTS` khi hồ sơ đã có nháp.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ConflictError'
+  /api/v1/missions/{id}/draft:
+    parameters:
+      - $ref: '#/components/parameters/MissionId'
+    get:
+      summary: Đọc nội dung nhiệm vụ nháp (Manager/SystemAdmin)
+      description: >-
+        Trả `DraftMissionDto { missionId, missionCode, assessmentId, title, description, personnel[], droneIds[],
+        priority, objective, priorityDefects[], emergencyReason, isImmediate, confirmationDeadline, managerInstructions }`.
+        `409 INVALID_MISSION_STATE` khi nhiệm vụ không còn `Draft`.
+    put:
+      summary: Lưu nhiệm vụ nháp (thay hẳn danh sách người và UAV)
+      description: Body như create-mission trừ `assessmentId`/`idempotencyKey`/`saveAsDraft`. Trả `DraftMissionDto`.
+  /api/v1/missions/{id}/dispatch:
+    parameters:
+      - $ref: '#/components/parameters/MissionId'
+    post:
+      summary: Gửi xác nhận nhiệm vụ nháp (Draft → PendingAcceptance)
+      description: >-
+        Body `{ confirmationDeadline?: string }`. BE kiểm tra đủ định mức như tạo thẳng, đổi booking `Draft` → `Active`,
+        đánh dấu hồ sơ `COMPLETED`, gửi `MISSION_DISPATCH` cho thành viên. Trượt kiểm tra thì nháp giữ nguyên.
   /api/v1/missions/{id}/assignments/accept:
     post:
       summary: Xác nhận nhận nhiệm vụ
@@ -413,6 +443,86 @@ paths:
                       $ref: '#/components/schemas/TowerAnomalyHistoryItem'
         '404':
           description: Không tìm thấy cột điện.
+  /api/v1/reports/missions:
+    post:
+      summary: FE-First, lập báo cáo theo một nhiệm vụ và khoảng ngày trong nhiệm vụ
+      description: >-
+        Nhận missionId, dateFrom, dateTo và description tùy chọn; không nhận regionId hoặc tiêu đề do FE tự tạo.
+        Backend lấy plannedStart/plannedEnd của nhiệm vụ, chuyển sang ngày lịch Asia/Ho_Chi_Minh,
+        xác thực dateFrom <= dateTo và cả hai ngày nằm trong khoảng ngày nhiệm vụ (bao gồm hai đầu),
+        rồi tạo tiêu đề và dữ liệu báo cáo từ hồ sơ nhiệm vụ thật.
+        Chỉ Manager đúng vùng hoặc SystemAdmin; không có bước phê duyệt. Dùng cùng quy tắc kết quả phân tích
+        hợp lệ và 0 bất thường của GET /reports/missions/{id}. Trả ReportDetail để FE làm mới danh sách.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [missionId, dateFrom, dateTo]
+              properties:
+                missionId:
+                  type: string
+                  format: uuid
+                dateFrom:
+                  type: string
+                  format: date
+                dateTo:
+                  type: string
+                  format: date
+                description:
+                  type: string
+      responses:
+        '200':
+          description: Báo cáo nhiệm vụ đã tạo.
+        '400':
+          description: Thiếu thời gian nhiệm vụ hoặc khoảng ngày báo cáo không hợp lệ.
+        '403':
+          description: Không có quyền đối với nhiệm vụ.
+        '404':
+          description: Không tìm thấy nhiệm vụ hoặc endpoint chưa triển khai.
+        '501':
+          description: Chưa triển khai tạo báo cáo nhiệm vụ.
+  /api/v1/reports/missions/{id}:
+    parameters:
+      - $ref: '#/components/parameters/MissionId'
+    get:
+      summary: FE-First, trả hồ sơ báo cáo của đúng một nhiệm vụ
+      description: >-
+        Chỉ Manager đúng vùng hoặc SystemAdmin. Trả missionCode, title, findingStatus và sections.
+        Mỗi section có title và entries gồm label và value (chuỗi hoặc null). Tổng hợp thông tin nhiệm vụ,
+        khu vực và cột điện, mặt bằng và khí tượng, nhân sự, UAV, nhật ký tiến trình, dữ liệu khảo sát,
+        các khuyết tật đã duyệt và phiếu bảo trì liên quan. Chỉ trả findingStatus=NoAnomalyDetected khi
+        kết quả phân tích hợp lệ xác nhận không có bất thường. Các kết quả còn lại dùng AnomalyDetected,
+        AnalysisPending, AnalysisFailed hoặc DataMissing theo dữ liệu thực. Không cần bước phê duyệt báo cáo.
+      responses:
+        '200':
+          description: Hồ sơ nhiệm vụ đã tổng hợp theo quyền người xem.
+        '403':
+          description: Vai trò hoặc khu vực không có quyền truy cập.
+        '404':
+          description: Không tìm thấy nhiệm vụ hoặc route FE-First chưa được triển khai.
+        '501':
+          description: Chưa triển khai báo cáo nhiệm vụ.
+  /api/v1/reports/missions/{id}/download:
+    parameters:
+      - $ref: '#/components/parameters/MissionId'
+    get:
+      summary: FE-First, tải PDF hoặc Excel từ cùng hồ sơ nhiệm vụ
+      parameters:
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [pdf, excel]
+      responses:
+        '200':
+          description: Tệp báo cáo theo cùng quy tắc dữ liệu và quyền của màn xem.
+        '403':
+          description: Vai trò hoặc khu vực không có quyền truy cập.
+        '501':
+          description: Chưa triển khai xuất báo cáo nhiệm vụ.
 components:
   parameters:
     TowerId:
@@ -701,6 +811,41 @@ components:
           type: string
           nullable: true
           description: Mã hồ sơ đánh giá tiền nhiệm vụ dạng `PMA-XXXXXXXX`.
+    AssessmentReEvaluateRequest:
+      type: object
+      description: Body tùy chọn khi chỉnh sửa phạm vi hoặc định mức trước khi đánh giá lại (`POST /pre-mission-assessments/{id}/re-evaluate`).
+      properties:
+        regionId:
+          type: string
+          format: uuid
+        plannedStart:
+          type: string
+          format: date-time
+        plannedEnd:
+          type: string
+          format: date-time
+        towerIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        inspectorCount:
+          type: integer
+          minimum: 1
+        analystCount:
+          type: integer
+          minimum: 1
+        technicianCount:
+          type: integer
+          minimum: 1
+        maxDronesLimit:
+          type: integer
+          minimum: 1
+        droneIds:
+          type: array
+          items:
+            type: string
+            format: uuid
 x-be-notes:
   trustedDeviceToken:
     endpoints: ['POST /api/v1/auth/otp/verify', 'POST /api/v1/auth/login']
@@ -755,7 +900,35 @@ x-be-notes:
       Ocelot API Gateway và Nginx reverse proxy cần bật UseForwardedHeaders (chuyển tiếp X-Forwarded-For, X-Forwarded-Proto)
       và IdentityService/AuditService phải đọc IP client thật từ ForwardedHeaders + header User-Agent gốc từ request
       thay vì lưu IP nội bộ của container Docker (172.x / 10.x).
+  preMissionReEvaluateScopeEdit:
+    endpoint: POST /api/v1/pre-mission-assessments/{id}/re-evaluate
+    expectedBehavior: >-
+      Khi client truyền thêm regionId, plannedStart, plannedEnd và/hoặc towerIds[] (theo thứ tự tuyến bay),
+      backend cần kiểm tra quyền phạm vi khu vực mới (REGION_MANAGEMENT_SCOPE_REQUIRED), xác thực toàn bộ towerIds[]
+      thuộc regionId mục tiêu và plannedEnd > plannedStart trong tương lai (INVALID_PLANNED_TIME / INVALID_PROPOSED_SCOPE),
+      cập nhật lại RegionId, PlannedStart, PlannedEnd và danh sách PreMissionAssessmentTowers theo đúng sequence mới,
+      xóa chọn drone không còn cùng vùng nếu regionId đổi, rồi đánh giá lại đủ 4 trụ cột cùng dự báo thời tiết mới.
 x-be-defects:
+  missionCompletionAnalysisGate:
+    endpoint: POST /api/v1/missions/{id}/complete
+    expectedFix: >-
+      Áp dụng điều kiện tại BE trước khi đổi trạng thái. Phải có ít nhất một ảnh hoặc video thuộc
+      nhiệm vụ đã phân tích thành công. Kết quả 0 bất thường vẫn hợp lệ. Không tính bản ghi chờ xử lý,
+      phân tích lỗi hoặc tệp của nhiệm vụ khác. Trả lỗi nghiệp vụ 409 phân biệt chưa tải và chưa phân tích.
+      Đồng bộ quyền đọc kết quả và trạng thái tệp theo phân công/vùng. Hiện GET /api/v1/inspections/mission/{id}
+      không cấp quyền cho Technician được phân công xem nhiệm vụ.
+  reportApprovalRetirement:
+    endpoints: ['POST /api/v1/reports', 'GET /api/v1/reports/{id}/download']
+    expectedFix: >-
+      Tạo và tải báo cáo ngay theo quyền hiện có mà không yêu cầu phê duyệt. Hỗ trợ xem và tải báo cáo
+      cũ theo quyền, giữ dữ liệu lịch sử và không đẩy FE gửi yêu cầu phê duyệt.
+  missionReportCreation:
+    endpoints: ['GET /api/v1/missions', 'POST /api/v1/reports/missions']
+    expectedFix: >-
+      GET /missions phải trả plannedStart và plannedEnd thật cho từng nhiệm vụ người lập báo cáo được quyền xem,
+      hỗ trợ search và phân trang. POST /reports/missions cần triển khai theo hợp đồng FE-First phía trên,
+      kiểm tra quyền, thời gian nằm trong thời gian nhiệm vụ tại server, tự tạo tiêu đề và nội dung báo cáo,
+      không yêu cầu khu vực hay phê duyệt từ client. Hiện FE không thể lập báo cáo nhiệm vụ thành công khi thiếu endpoint này.
   missionAiUploadTracking:
     endpoints: ['POST /api/v1/missions/{id}/media', '/hubs/notifications', 'GET /api/v1/inspections/mission/{id}', 'GET /api/v1/missions/{id}/detections']
     note: >-

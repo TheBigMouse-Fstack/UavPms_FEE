@@ -33,7 +33,7 @@ describe('Status Utility', () => {
       expect(statusLabel('READY')).toBe('Sẵn sàng');
       expect(statusLabel('NOT_READY')).toBe('Chưa sẵn sàng');
       expect(statusLabel('EXPIRED')).toBe('Hết hạn');
-      expect(statusLabel('COMPLETED')).toBe('Đã tạo nhiệm vụ');
+      expect(statusLabel('COMPLETED')).toBe('Hoàn thành');
       expect(statusLabel('CANCELLED')).toBe('Đã hủy');
     });
 
@@ -62,12 +62,12 @@ describe('Status Utility', () => {
 
   describe('statusColorClass', () => {
     it('returns borderless Tailwind text color classes for each status group', () => {
-      expect(statusColorClass('READY')).toBe('text-emerald-600 font-medium');
-      expect(statusColorClass('PASS')).toBe('text-emerald-600 font-medium');
+      expect(statusColorClass('READY')).toBe('text-[#15803d] font-semibold');
+      expect(statusColorClass('PASS')).toBe('text-[#15803d] font-semibold');
       expect(statusColorClass('NOT_READY')).toBe('text-rose-600 font-medium');
       expect(statusColorClass('FAIL')).toBe('text-rose-600 font-medium');
       expect(statusColorClass('EVALUATING')).toBe('text-sky-600 font-medium');
-      expect(statusColorClass('COMPLETED')).toBe('text-slate-600 font-medium');
+      expect(statusColorClass('COMPLETED')).toBe('text-[#15803d] font-semibold');
       expect(statusColorClass('EXPIRED')).toBe('text-amber-700 font-medium');
       expect(statusColorClass('CANCELLED')).toBe('text-red-500 font-medium');
     });

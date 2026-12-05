@@ -21,6 +21,23 @@ interface SetupOverrides {
   drones?: Observable<unknown>;
   maintenance?: Observable<unknown>;
   pendingAnomalies?: Observable<unknown>;
+  confirmedAnomalies?: Observable<unknown>;
+  recentDefects?: {
+    items: {
+      id: string;
+      missionId?: string;
+      missionName: string;
+      defectType: string;
+      detectedAt: string;
+      isEmergency?: boolean | null;
+      severity?: number | string | null;
+      priority?: string | null;
+    }[];
+    page: number;
+    pageSize: number;
+    totalCount: number;
+    totalPages: number;
+  } | null;
 }
 
 async function setup(role: string, overrides: SetupOverrides = {}) {
@@ -38,7 +55,7 @@ async function setup(role: string, overrides: SetupOverrides = {}) {
       },
       missionStatus: [],
       defectStatistics: [],
-      recentDefects: null,
+      recentDefects: overrides.recentDefects ?? null,
       alerts: [],
     }),
     error: signal<string | null>(null),
@@ -51,7 +68,7 @@ async function setup(role: string, overrides: SetupOverrides = {}) {
     }),
     missionStatus: signal([]),
     defectStatistics: signal([]),
-    recentDefects: signal(null),
+    recentDefects: signal(overrides.recentDefects ?? null),
   };
   TestBed.configureTestingModule({
     imports: [Dashboard],
@@ -67,6 +84,8 @@ async function setup(role: string, overrides: SetupOverrides = {}) {
         useValue: {
           listPending: () =>
             overrides.pendingAnomalies ?? of({ items: [], totalCount: 0, pageIndex: 1, pageSize: 5, totalPages: 1 }),
+          listReviewed: () =>
+            overrides.confirmedAnomalies ?? of({ items: [], totalCount: 0, pageIndex: 1, pageSize: 100, totalPages: 1 }),
           pendingCount: signal(0),
         },
       },
@@ -145,5 +164,49 @@ describe('Dashboard role routing', () => {
     expect(el.querySelector(selector)).not.toBeNull();
     expect(store.startDashboardPolling).not.toHaveBeenCalled();
     expect(el.textContent).not.toContain('Tổng quan hệ thống');
+  });
+
+  it('enriches recent defects priority from confirmed anomalies and sorts emergency defects (01/12) above newer normal defects (02/12)', async () => {
+    const { el } = await setup('Manager', {
+      recentDefects: {
+        items: [
+          {
+            id: 'normal-0212',
+            missionId: 'm1',
+            missionName: 'MS-NORMAL',
+            defectType: 'Tổ chim',
+            detectedAt: '2026-12-02T22:23:00Z',
+          },
+          {
+            id: 'emerg-0112',
+            missionId: 'm2',
+            missionName: 'MS-EMERG',
+            defectType: 'Đứt sợi dây dẫn',
+            detectedAt: '2026-12-01T21:38:00Z',
+          },
+        ],
+        page: 1,
+        pageSize: 5,
+        totalCount: 2,
+        totalPages: 1,
+      },
+      confirmedAnomalies: of({
+        items: [
+          { id: 'normal-0212', isEmergency: false, severity: 0.4 },
+          { id: 'emerg-0112', isEmergency: true, severity: 0.95 },
+        ],
+        totalCount: 2,
+        pageIndex: 1,
+        pageSize: 100,
+        totalPages: 1,
+      }),
+    });
+
+    const rows = Array.from(el.querySelectorAll('app-recent-defects-table tbody tr'));
+    expect(rows.length).toBe(2);
+    expect(rows[0].textContent).toContain('MS-EMERG');
+    expect(rows[0].textContent).toContain('Khẩn cấp');
+    expect(rows[1].textContent).toContain('MS-NORMAL');
+    expect(rows[1].textContent).toContain('Trung bình');
   });
 });

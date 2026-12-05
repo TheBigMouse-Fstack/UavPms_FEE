@@ -27,6 +27,26 @@ describe('UsersApi', () => {
     expect(count).toBe(2);
   });
 
+  it('normalizes SystemAdmin, Admin, and MaintenanceTechnician to canonical roles and keeps multi-role arrays', () => {
+    let loaded: readonly { id: string; role: string; roles?: readonly string[] }[] = [];
+    api.getAll().subscribe((users) => (loaded = users));
+
+    http.expectOne((req) => req.url === url && req.params.get('page') === '1').flush({
+      data: [
+        { id: 'u-sys', email: 'sys@evn.vn', roles: ['SystemAdmin'] },
+        { id: 'u-adm', email: 'adm@evn.vn', role: 'Admin' },
+        { id: 'u-tech', email: 'tech@evn.vn', roles: ['MaintenanceTechnician', 'Inspector'] },
+      ],
+      pagination: { page: 1, pageSize: 100, totalItems: 3, totalPages: 1 },
+    });
+
+    expect(loaded).toEqual([
+      expect.objectContaining({ id: 'u-sys', role: 'SystemAdmin', roles: ['SystemAdmin'] }),
+      expect.objectContaining({ id: 'u-adm', role: 'SystemAdmin', roles: ['SystemAdmin'] }),
+      expect.objectContaining({ id: 'u-tech', role: 'Technician', roles: ['Technician', 'Inspector'] }),
+    ]);
+  });
+
   it('reads geographic scopes', () => {
     let result: unknown;
     api.getGeographicScopes('u1').subscribe((value) => (result = value));
@@ -91,5 +111,46 @@ describe('UsersApi', () => {
     const revokeAllUser = http.expectOne(`${url}/u1/trusted-devices`);
     expect(revokeAllUser.request.method).toBe('DELETE');
     revokeAllUser.flush(null);
+  });
+
+  it('lowercases email on create and preserves backend-returned temporaryPassword', () => {
+    let created: { user: { id: string; email: string }; username?: string; temporaryPassword?: string } | undefined;
+    api
+      .create({
+        fullName: 'Khánh Nguyễn',
+        email: '  KhanhNQSE19+Inspetion@gmail.com ',
+        phone: '',
+        role: 'Inspector',
+        password: 'Pms@ClientTemp1!',
+      })
+      .subscribe((res) => (created = res));
+
+    const req = http.expectOne(url);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual(
+      expect.objectContaining({
+        email: 'khanhnqse19+inspetion@gmail.com',
+        role: 'Inspector',
+      }),
+    );
+
+    req.flush({
+      data: {
+        user: {
+          id: 'u-new',
+          email: 'khanhnqse19+inspetion@gmail.com',
+          fullName: 'Khánh Nguyễn',
+          role: 'Inspector',
+          status: 'Active',
+        },
+        temporaryPassword: 'Pms@BackendReal1!',
+      },
+    });
+
+    expect(created).toEqual({
+      user: expect.objectContaining({ id: 'u-new', email: 'khanhnqse19+inspetion@gmail.com' }),
+      username: 'khanhnqse19+inspetion@gmail.com',
+      temporaryPassword: 'Pms@BackendReal1!',
+    });
   });
 });

@@ -285,6 +285,10 @@ export interface AssessmentCreateRequest {
 
 /** Body tùy chọn cho `POST /pre-mission-assessments/{id}/re-evaluate` (`BE-REQ-101`). */
 export interface AssessmentReEvaluateRequest {
+  readonly regionId?: string;
+  readonly plannedStart?: string;
+  readonly plannedEnd?: string;
+  readonly towerIds?: readonly string[];
   readonly inspectorCount?: number;
   readonly analystCount?: number;
   readonly technicianCount?: number;

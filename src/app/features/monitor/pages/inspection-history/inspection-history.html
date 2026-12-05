@@ -42,25 +42,25 @@
       </select>
     </label>
 
-    <label class="filter-field">
+    <label for="history-from-date" class="filter-field">
       <span class="filter-label">Từ ngày</span>
-      <input
-        type="date"
+      <app-date-input
+        inputId="history-from-date"
         class="filter-date-input"
-        aria-label="Từ ngày"
+        ariaLabel="Từ ngày"
         [value]="fromDateInput()"
-        (input)="onFromDateEvent($event)"
+        (valueChange)="onFromDateChange($event)"
       />
     </label>
 
-    <label class="filter-field">
+    <label for="history-to-date" class="filter-field">
       <span class="filter-label">Đến ngày</span>
-      <input
-        type="date"
+      <app-date-input
+        inputId="history-to-date"
         class="filter-date-input"
-        aria-label="Đến ngày"
+        ariaLabel="Đến ngày"
         [value]="toDateInput()"
-        (input)="onToDateEvent($event)"
+        (valueChange)="onToDateChange($event)"
       />
     </label>
 

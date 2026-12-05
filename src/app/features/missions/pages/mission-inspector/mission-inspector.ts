@@ -92,6 +92,7 @@ export class MissionInspector {
   protected readonly currentTime = signal(Date.now());
   protected readonly selectedTargetId = signal('');
   protected readonly mapMode = signal<LocalMapMode>('pmtiles');
+  private readonly localCheckedInUsers = signal<Readonly<Record<string, string>>>({});
 
   /** The signed-in user's assignment on this mission (null when they are not part of the team). */
   protected readonly myAssignment = computed<MissionAssignment | null>(() =>
@@ -136,9 +137,11 @@ export class MissionInspector {
   });
 
   /** Only the assigned Inspector can check in. */
-  protected readonly canCheckIn = computed(() =>
-    canCheckInMission(this.mission(), this.currentUser()?.role, this.currentUser()?.id),
-  );
+  protected readonly canCheckIn = computed(() => {
+    const uid = this.currentUser()?.id;
+    if (uid && this.localCheckedInUsers()[uid]) return false;
+    return canCheckInMission(this.mission(), this.currentUser()?.role, uid);
+  });
 
   protected readonly isReadyToFly = computed(() => {
     const m = this.mission();
@@ -281,8 +284,16 @@ export class MissionInspector {
   private showAuthorizedMission(mission: Mission): boolean {
     const user = this.currentUser();
     if (canViewMission(mission, user?.role, user?.id)) {
+      if (this.mission()?.id && this.mission()?.id !== mission.id) {
+        this.localCheckedInUsers.set({});
+      }
+      const knownCheckIns = this.localCheckedInUsers();
+      const mergedTeam = mission.team?.map((member) => ({
+        ...member,
+        checkedInAt: member.checkedInAt ?? knownCheckIns[member.userId] ?? null,
+      }));
       this.currentTime.set(Date.now());
-      this.mission.set(mission);
+      this.mission.set(mergedTeam ? { ...mission, team: mergedTeam } : mission);
       return true;
     }
     this.mission.set(null);
@@ -406,6 +417,11 @@ export class MissionInspector {
       .subscribe({
         next: () => {
           this.actionBusy.set(false);
+          const uid = this.currentUser()?.id;
+          const checkedInAt = new Date().toISOString();
+          if (uid) {
+            this.localCheckedInUsers.update((curr) => ({ ...curr, [uid]: curr[uid] ?? checkedInAt }));
+          }
           this.toast.success('Check-in thành công.');
           this.api
             .get(m.id)
@@ -417,6 +433,10 @@ export class MissionInspector {
         },
         error: (err: unknown) => {
           this.actionBusy.set(false);
+          const uid = this.currentUser()?.id;
+          if (uid && readBackendError(err).code === 'DUPLICATE_CHECK_IN') {
+            this.localCheckedInUsers.update((curr) => ({ ...curr, [uid]: curr[uid] ?? new Date().toISOString() }));
+          }
           this.toast.error(describeHttpError(err, 'Không thể check-in tại điểm bay.'));
         },
       });

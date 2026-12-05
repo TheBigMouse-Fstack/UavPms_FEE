@@ -132,4 +132,16 @@ describe('MaintenanceList', () => {
     maintenanceEvents$.next({ ticketId: 't1' });
     expect(api.list.mock.calls.length).toBe(callsBefore + 1);
   });
+
+  it('shows read-only maintenance ticket list to Inspector and Analyst without fetching manager technicians directory', async () => {
+    for (const role of ['Inspector', 'Analyst']) {
+      TestBed.resetTestingModule();
+      await setup(role);
+      expect(api.list).toHaveBeenCalled();
+      expect(api.mine).not.toHaveBeenCalled();
+      expect(api.technicians).not.toHaveBeenCalled();
+      expect(text()).toContain('TKT-20261031-0001');
+      expect(text()).not.toContain('Phiếu bảo trì của tôi');
+    }
+  });
 });

@@ -78,7 +78,8 @@ export class DroneDetail {
   protected readonly droneId = this.route.snapshot.paramMap.get('id') ?? '';
   protected readonly drone = signal<UavRecord | null>(null);
   protected readonly history = signal<readonly UavInspectionRecord[]>([]);
-  private readonly latestInspection = signal<UavInspectionWithMetrics | null>(null);
+  protected readonly latestInspection = signal<UavInspectionWithMetrics | null>(null);
+  protected readonly latestInspectionLoaded = signal(false);
   protected readonly loading = signal(true);
   protected readonly historyLoading = signal(false);
   protected readonly submittingBist = signal(false);
@@ -307,6 +308,7 @@ export class DroneDetail {
 
   private loadLatestInspection(): void {
     this.latestInspection.set(null);
+    this.latestInspectionLoaded.set(false);
     this.latestInspectionError.set('');
     if (!this.canViewHistory()) {
       this.history.set([]);
@@ -320,11 +322,18 @@ export class DroneDetail {
       .subscribe({
         next: (latest) => {
           this.latestInspection.set(latest);
+          this.latestInspectionLoaded.set(true);
           if (latest && !this.bistForm.dirty) this.patchInspectionForm(latest);
           this.loadInspectionHistory(latest);
         },
         error: (err: unknown) => {
           this.loadInspectionHistory();
+          const { status } = readBackendError(err);
+          // UAV mới chưa có biên bản kiểm định nào -> BE trả 404 là trạng thái bình thường, không hiện toast lỗi gây hoang mang.
+          if (status === 404) {
+            this.latestInspectionLoaded.set(true);
+            return;
+          }
           this.latestInspectionError.set(describeHttpError(err, 'Không thể tải biên bản kiểm định gần nhất.'));
         },
       });

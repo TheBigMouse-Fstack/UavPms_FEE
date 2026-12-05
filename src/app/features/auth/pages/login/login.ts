@@ -5,11 +5,118 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { Auth } from '../../../../core/auth/auth';
+import { asRecord, readFirstString } from '../../../../shared/utils';
 import { NgOptimizedImage } from '@angular/common';
 import { NzButtonModule } from 'ng-zorro-antd/button';
 import { NzDividerModule } from 'ng-zorro-antd/divider';
 import { NzFormModule } from 'ng-zorro-antd/form';
 import { NzInputModule } from 'ng-zorro-antd/input';
+
+const UNVERIFIED_EMAIL_CODES = new Set([
+  'EMAILNOTVERIFIED',
+  'EMAILUNVERIFIED',
+  'EMAILNOTCONFIRMED',
+]);
+
+const UNVERIFIED_EMAIL_PHRASES = [
+  'not verified',
+  'not confirmed',
+  'chưa xác thực',
+  'chưa được xác minh',
+  'chưa xác nhận',
+  'unconfirmed',
+];
+
+const VIETNAMESE_CHARS = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+
+const INVALID_CREDENTIAL_CODES = new Set([
+  'INVALIDCREDENTIALS',
+  'INVALIDEMAILORPASSWORD',
+  'WRONGPASSWORD',
+  'USERNOTFOUND',
+]);
+
+const INVALID_CREDENTIAL_PHRASES = [
+  'invalid credentials',
+  'invalid email',
+  'invalid username',
+  'invalid password',
+  'wrong password',
+  'incorrect password',
+  'user not found',
+];
+
+const LOCKED_ACCOUNT_CODES = new Set([
+  'ACCOUNTLOCKED',
+  'ACCOUNTSUSPENDED',
+  'TOOMANYATTEMPTS',
+  'LOCKEDOUT',
+]);
+
+const LOCKED_ACCOUNT_PHRASES = ['locked', 'lockout', 'suspended', 'too many'];
+
+const INACTIVE_ACCOUNT_CODES = new Set(['ACCOUNTINACTIVE', 'USERINACTIVE']);
+
+const INACTIVE_ACCOUNT_PHRASES = ['inactive', 'disabled', 'deactivated'];
+
+function isUnverifiedEmailError(errorCode: string, serverMessage: string): boolean {
+  const normalizedCode = errorCode.trim().toUpperCase().replace(/[\s_-]/g, '');
+  if (UNVERIFIED_EMAIL_CODES.has(normalizedCode)) {
+    return true;
+  }
+  const msgLower = serverMessage.toLowerCase();
+  return msgLower.includes('email') && UNVERIFIED_EMAIL_PHRASES.some((phrase) => msgLower.includes(phrase));
+}
+
+/** Quy đổi thông điệp lỗi tiếng Anh từ Backend sang tiếng Việt chuẩn xác, giữ nguyên câu nếu BE đã trả tiếng Việt. */
+function localizeLoginError(errorCode: string, serverMessage: string, status: number): string {
+  if (serverMessage && VIETNAMESE_CHARS.test(serverMessage)) {
+    return serverMessage;
+  }
+
+  const normalizedCode = errorCode.trim().toUpperCase().replace(/[\s_-]/g, '');
+  const lower = serverMessage.toLowerCase();
+
+  if (
+    INVALID_CREDENTIAL_CODES.has(normalizedCode) ||
+    INVALID_CREDENTIAL_PHRASES.some((phrase) => lower.includes(phrase))
+  ) {
+    return 'Tên đăng nhập hoặc mật khẩu không chính xác.';
+  }
+
+  if (
+    status === 423 ||
+    LOCKED_ACCOUNT_CODES.has(normalizedCode) ||
+    LOCKED_ACCOUNT_PHRASES.some((phrase) => lower.includes(phrase))
+  ) {
+    return 'Tài khoản tạm thời bị khóa hoặc đình chỉ. Vui lòng thử lại sau hoặc liên hệ Quản trị viên.';
+  }
+
+  if (
+    INACTIVE_ACCOUNT_CODES.has(normalizedCode) ||
+    INACTIVE_ACCOUNT_PHRASES.some((phrase) => lower.includes(phrase))
+  ) {
+    return 'Tài khoản của bạn đang tạm ngưng hoạt động. Vui lòng liên hệ Quản trị viên hệ thống.';
+  }
+
+  if (
+    normalizedCode === 'OTPDELIVERYFAILED' ||
+    (lower.includes('otp') && (lower.includes('smtp') || lower.includes('deliver') || lower.includes('failed')))
+  ) {
+    return 'Không thể gửi mã OTP xác thực qua email. Vui lòng thử lại sau.';
+  }
+
+  if (status === 0) {
+    return 'Không thể kết nối đến máy chủ API. Vui lòng kiểm tra kết nối mạng và thử lại.';
+  }
+  if (status === 400 || status === 401) {
+    return 'Tên đăng nhập hoặc mật khẩu không chính xác.';
+  }
+  if (status === 429) {
+    return 'Bạn đã thử đăng nhập quá nhiều lần. Vui lòng chờ một lát rồi thử lại.';
+  }
+  return `Đăng nhập thất bại (Mã lỗi ${status || 'Không xác định'}). Vui lòng thử lại.`;
+}
 
 @Component({
   selector: 'app-login',
@@ -125,34 +232,22 @@ export class Login implements OnInit {
             }
           }
 
-          const msgLower = (serverMessage || '').toLowerCase();
-          if (
-            msgLower.includes('email') &&
-            (msgLower.includes('not verified') ||
-              msgLower.includes('not confirmed') ||
-              msgLower.includes('chưa xác thực') ||
-              msgLower.includes('chưa được xác minh') ||
-              msgLower.includes('unconfirmed'))
-          ) {
-            this.error.set('Tên đăng nhập hoặc mật khẩu không chính xác.');
+          const errorBody = asRecord(httpError?.error);
+          const errorCode = readFirstString(errorBody, ['errorCode', 'code']);
+          if (isUnverifiedEmailError(errorCode, serverMessage)) {
+            // Giữ nguyên trạng thái chưa xác thực email để người dùng bấm gửi OTP kích hoạt thay vì báo sai mật khẩu.
+            this.unverifiedEmail.set(true);
+            this.error.set('Tài khoản chưa xác thực email. Vui lòng kích hoạt bằng mã OTP trước khi đăng nhập.');
             return;
           }
 
-          if (serverMessage) {
-            this.error.set(serverMessage);
-          } else if (httpError?.status === 400 || httpError?.status === 401) {
-            this.error.set('Tên đăng nhập hoặc mật khẩu không chính xác.');
-          } else if (httpError?.status === 0) {
-            this.error.set('Không thể kết nối đến máy chủ API. Vui lòng kiểm tra kết nối mạng và thử lại.');
-          } else {
-            this.error.set(`Đăng nhập thất bại (Mã lỗi ${httpError?.status || 'Unknown'}). Vui lòng thử lại.`);
-          }
+          this.error.set(localizeLoginError(errorCode, serverMessage, httpError?.status ?? 0));
         },
       });
   }
 
   protected sendActivationOtp(): void {
-    const email = this.form.controls.username.value.trim();
+    const email = this.form.controls.username.value.trim().toLowerCase();
     if (!email) return;
     this.sendingOtp.set(true);
     this.auth
@@ -180,7 +275,7 @@ export class Login implements OnInit {
       });
   }
   protected normalizeUsername(): void {
-    const normalized = this.form.controls.username.value.trim();
+    const normalized = this.form.controls.username.value.trim().toLowerCase();
     this.form.controls.username.setValue(normalized);
   }
 }

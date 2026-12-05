@@ -3,10 +3,13 @@ export type ReportType =
   | 'PeriodicInspection'
   | 'CorridorOverview'
   | 'ThermalInspection'
+  | 'MissionReport'
   | 'defect'
   | 'periodic'
   | 'thermal'
-  | 'corridor';
+  | 'corridor'
+  | 'mission'
+  | (string & {});
 
 export type ReportStatus =
   | 'Draft'
@@ -119,6 +122,29 @@ export interface ReportCreateRequest {
   readonly dateTo?: string;
 }
 
+/** Nhiệm vụ chọn để lập báo cáo; mốc thời gian phải đến từ backend. */
+export interface ReportMissionOption {
+  readonly id: string;
+  readonly missionCode: string;
+  readonly title: string;
+  readonly plannedStart: string | null;
+  readonly plannedEnd: string | null;
+}
+
+export interface ReportMissionOptionsPage {
+  readonly items: readonly ReportMissionOption[];
+  readonly page: number;
+  readonly totalPages: number;
+}
+
+/** FE-first: POST /reports/missions. Backend tạo tiêu đề và toàn bộ nội dung từ nhiệm vụ. */
+export interface MissionReportCreateRequest {
+  readonly missionId: string;
+  readonly dateFrom: string;
+  readonly dateTo: string;
+  readonly description?: string;
+}
+
 export interface RegionOption {
   readonly id: string;
   readonly name: string;
@@ -129,6 +155,18 @@ export interface ReportFile {
   readonly blob: Blob;
   /** From `Content-Disposition`, when the server sends it. */
   readonly fileName: string | null;
+}
+
+export interface MissionReport {
+  readonly missionCode: string;
+  readonly title: string;
+  readonly findingStatus: string | null;
+  readonly sections: readonly MissionReportSection[];
+}
+
+export interface MissionReportSection {
+  readonly title: string;
+  readonly entries: readonly { readonly label: string; readonly value: string | null }[];
 }
 
 export interface ReportTemplateSection {
@@ -217,6 +255,8 @@ export const REPORT_TYPE_LABELS: Record<string, string> = {
   periodic: 'Báo cáo kiểm tra định kỳ',
   corridor: 'Báo cáo giám sát hành lang',
   thermal: 'Báo cáo kiểm tra nhiệt hồng ngoại',
+  MissionReport: 'Báo cáo nhiệm vụ',
+  mission: 'Báo cáo nhiệm vụ',
 };
 
 export const REPORT_STATUS_LABELS: Record<string, string> = {

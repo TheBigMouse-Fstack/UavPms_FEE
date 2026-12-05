@@ -14,6 +14,7 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { Auth } from '../../../../core/auth/auth';
+import { roleFamily } from '../../../../core/auth/roles';
 import { ToastService } from '../../../../core/toast/toast.service';
 import { Pagination } from '../../../../shared/components/pagination/pagination';
 import { TrustedDevice, UserGeographicScopes, UserRecord, UserStatus } from '../../../../models/users.models';
@@ -27,6 +28,13 @@ import { isTrustedDeviceEndpointUnavailable, UsersApi } from '../../data-access/
 
 const ADMIN_ROLES = ['admin', 'systemadmin', 'administrator'];
 const MANAGER_ROLES = ['manager', 'supervisor'];
+const CANONICAL_ROLE_BY_FAMILY: Readonly<Partial<Record<ReturnType<typeof roleFamily>, UserRole>>> = {
+  admin: 'SystemAdmin',
+  manager: 'Manager',
+  inspector: 'Inspector',
+  analyst: 'Analyst',
+  technician: 'Technician',
+};
 
 @Component({
   selector: 'app-user-management',
@@ -97,10 +105,12 @@ export class UserManagement {
 
   protected readonly filteredUsers = computed(() => {
     const term = this.search().trim().toLowerCase();
+    const selectedRole = this.roleFilter();
+    const selectedStatus = this.statusFilter();
     return this.users().filter((user) => {
       const matchSearch = !term || `${user.fullName} ${user.email} ${user.username} ${user.phone ?? ''}`.toLowerCase().includes(term);
-      const matchRole = !this.roleFilter() || user.role === this.roleFilter();
-      const matchStatus = !this.statusFilter() || user.status === this.statusFilter();
+      const matchRole = !selectedRole || this.userMatchesRole(user, selectedRole);
+      const matchStatus = !selectedStatus || user.status === selectedStatus;
       return matchSearch && matchRole && matchStatus;
     });
   });
@@ -334,10 +344,21 @@ export class UserManagement {
       fullName: user.fullName,
       email: user.email,
       phone: user.phone ?? '',
-      role: user.role === 'Unknown' ? ('' as UserRole) : user.role,
+      role: this.toEditableRole(user.role),
       status: user.status,
     });
     this.modalOpen.set(true);
+  }
+
+  private userMatchesRole(user: UserRecord, selectedRole: UserRole): boolean {
+    const targetFamily = roleFamily(selectedRole);
+    const userRoles = user.roles?.length ? user.roles : [user.role];
+    return userRoles.some((role) => roleFamily(role) === targetFamily);
+  }
+
+  private toEditableRole(role: UserRole | 'Unknown'): UserRole {
+    if (role === 'Unknown') return '' as UserRole;
+    return CANONICAL_ROLE_BY_FAMILY[roleFamily(role)] ?? (role as UserRole);
   }
 
   protected isDuplicateEmail(): boolean {
@@ -371,7 +392,7 @@ export class UserManagement {
     this.formError.set('');
     const raw = this.form.getRawValue();
     const fullName = raw.fullName.trim();
-    const email = raw.email.trim();
+    const email = raw.email.trim().toLowerCase();
     const phone = raw.phone.trim();
 
     if (this.form.invalid || fullName.length < 2 || this.isDuplicateEmail() || this.isPhoneInvalid()) {
@@ -405,12 +426,13 @@ export class UserManagement {
         finalize(() => this.busy.set(false)),
       )
       .subscribe({
-        next: (user) => {
+        next: (created) => {
+          const { user } = created;
           this.users.update((users) => [user, ...users]);
           this.closeModal();
           this.credential.set({
-            username: user.email,
-            temporaryPassword,
+            username: created.username || user.email,
+            temporaryPassword: created.temporaryPassword || temporaryPassword,
           });
           this.toast.success(`Đã tạo tài khoản ${user.fullName || user.email} thành công.`);
         },

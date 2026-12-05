@@ -183,15 +183,21 @@ describe('GisMonitoring tower selection', () => {
     expect(component.spatialAssets()).toEqual([asset]);
   });
 
-  it('inspectAsset opens the tower drawer', () => {
+  it('inspectAsset opens the tower drawer without the legacy Cảnh báo khẩn cấp row', () => {
+    api.getAllGisData.mockReturnValue(of({ towers: [], anomalies: [], alerts: [] }));
+    fixture.detectChanges();
     const component = fixture.componentInstance as unknown as GisHarness;
     component.resolveGeometry(polygon);
     expect(component.selectedEntity()).toBeNull();
     component.inspectAsset(asset);
+    fixture.detectChanges();
     const selected = component.selectedEntity() as { type: string; data: { towerCode: string } };
     expect(selected).not.toBeNull();
     expect(selected.type).toBe('tower');
     expect(selected.data.towerCode).toBe('A-1');
+    const drawerText = (fixture.nativeElement as HTMLElement).querySelector('.gis-detail-drawer')?.textContent ?? '';
+    expect(drawerText).toContain('A-1');
+    expect(drawerText).not.toContain('Cảnh báo khẩn cấp');
   });
 
   it('CREATE_MISSION permission check allows Admin and Manager', () => {
@@ -215,16 +221,14 @@ describe('GisMonitoring tower selection', () => {
     expect(component.canCreateMission()).toBe(false);
   });
 
-  it('offers the AI review link only to roles allowed on /ai-review', () => {
+  it('offers the AI review link to every role allowed on /ai-review', () => {
     const component = fixture.componentInstance as unknown as GisHarness;
-    for (const role of ['Admin', 'Manager', 'Analyst']) {
+    for (const role of ['Admin', 'Manager', 'Analyst', 'Inspector', 'Technician', 'MaintenanceTechnician']) {
       authMock.user.set({ id: 'u', email: 'x@evn.vn', role });
       expect(component.canReviewAnomalies()).toBe(true);
     }
-    for (const role of ['Inspector', 'Technician', 'MaintenanceTechnician']) {
-      authMock.user.set({ id: 'u', email: 'x@evn.vn', role });
-      expect(component.canReviewAnomalies()).toBe(false);
-    }
+    authMock.user.set({ id: 'u', email: 'x@evn.vn', role: 'Viewer' });
+    expect(component.canReviewAnomalies()).toBe(false);
   });
 
   it('createMission opens a pre-mission assessment when towers are selected', () => {

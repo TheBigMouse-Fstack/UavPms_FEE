@@ -1,25 +1,38 @@
 import { ToastService, toastActionKey } from '../../../../core/toast/toast.service';
 import { FeedbackToast } from '../../../../shared/ui/feedback-toast.directive';
 import { DatePipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, ElementRef, inject, OnDestroy, signal, viewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  ElementRef,
+  inject,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Marker, type Map as MapLibreMap } from 'maplibre-gl';
-import { finalize } from 'rxjs';
+import { finalize, map, switchMap } from 'rxjs';
 import {
   CreateMissionFromAssessmentRequest,
+  DraftMission,
   InspectionObjective,
-  Mission,
   MissionPersonnelAssignment,
   MissionPriority,
   PRIORITY_DEFECT_CATEGORIES,
-  normalizeMissionStatus,
+  UpdateDraftMissionRequest,
 } from '../../../../models/missions.models';
-import { PersonnelCandidate, PreMissionAssessment, UavCandidate } from '../../../../models/pre-mission.models';
-import { describeHttpError } from '../../../../shared/errors/business-error-messages';
-import { createLocalGisMap, filterValidCoordinates, fitLocalGisBounds, resolveLocalMapMode, setLocalGisRouteLine } from '../../../../shared/gis/local-gis';
+import {
+  PersonnelCandidate,
+  PreMissionAssessment,
+  UavCandidate,
+} from '../../../../models/pre-mission.models';
+import {
+  businessErrorMessage,
+  describeHttpError,
+  readBackendError,
+} from '../../../../shared/errors/business-error-messages';
 import { IdempotencyKeyTracker } from '../../../../shared/idempotency/idempotency-key';
 import { PreMissionApi } from '../../../pre-mission/data-access/pre-mission-api';
 import { isValidGuid, MissionsApi } from '../../data-access/missions-api';
@@ -28,11 +41,12 @@ import { statusColorClass, statusLabel } from '../../../../shared/status/status'
 const ROLE_ORDER: Record<string, number> = { INSPECTOR: 0, ANALYST: 1, TECHNICIAN: 2 };
 type PersonnelRoleKey = 'INSPECTOR' | 'ANALYST' | 'TECHNICIAN';
 
-const PERSONNEL_ROLE_DEFS: readonly { readonly role: PersonnelRoleKey; readonly label: string }[] = [
-  { role: 'INSPECTOR', label: 'Phi công (Inspector)' },
-  { role: 'ANALYST', label: 'Chuyên viên phân tích (Analyst)' },
-  { role: 'TECHNICIAN', label: 'Kỹ thuật viên (Technician)' },
-];
+const PERSONNEL_ROLE_DEFS: readonly { readonly role: PersonnelRoleKey; readonly label: string }[] =
+  [
+    { role: 'INSPECTOR', label: 'Phi công (Inspector)' },
+    { role: 'ANALYST', label: 'Chuyên viên phân tích (Analyst)' },
+    { role: 'TECHNICIAN', label: 'Kỹ thuật viên (Technician)' },
+  ];
 
 /** Backend default when no deadline is sent (`Mission:ConfirmationDeadlineHours`). */
 const DEFAULT_DEADLINE_HOURS = 24;
@@ -41,7 +55,11 @@ export const MANAGER_INSTRUCTIONS_MAX = 2000;
 /**
  * Tạo nhiệm vụ bay (MF02). Backend chỉ cho tạo nhiệm vụ từ hồ sơ đánh giá tiền khả thi ở trạng thái READY
  * (`POST /pre-mission-assessments/{id}/create-mission`). Nhân sự và drone phải chọn trong danh sách ứng viên
- * đủ điều kiện của chính hồ sơ đó. Mỗi nhiệm vụ bay đúng MỘT UAV và cần ít nhất một thành viên bắt buộc xác nhận.
+ * đủ điều kiện của chính hồ sơ đó.
+ *
+ * - "Lưu bản nháp": tạo nhiệm vụ `Draft` trên server (`saveAsDraft: true`), chưa khóa lịch và chưa báo ai.
+ * - "Gửi xác nhận": tạo thẳng `PendingAcceptance`.
+ * - `?editMissionId=`: mở lại nháp (`GET /missions/{id}/draft`), lưu bằng `PUT /draft`, gửi bằng `POST /dispatch`.
  */
 @Component({
   selector: 'app-mission-create',
@@ -54,7 +72,7 @@ export const MANAGER_INSTRUCTIONS_MAX = 2000;
     '(document:keydown.escape)': 'closeRoleDropdowns()',
   },
 })
-export class MissionCreate implements OnDestroy {
+export class MissionCreate {
   private readonly preMissionApi = inject(PreMissionApi);
   private readonly missionsApi = inject(MissionsApi);
   private readonly fb = inject(FormBuilder);
@@ -64,17 +82,13 @@ export class MissionCreate implements OnDestroy {
   private readonly toast = inject(ToastService);
   private readonly hostRef = inject<ElementRef<HTMLElement>>(ElementRef);
 
-  private readonly editMapContainer = viewChild<ElementRef<HTMLDivElement>>('editMapContainer');
-  private editMap: MapLibreMap | null = null;
-  private editMapMarkers: Marker[] = [];
-  private editMapInitTimer: ReturnType<typeof setTimeout> | null = null;
-  private editMapResizeTimer: ReturnType<typeof setTimeout> | null = null;
-
   protected readonly defectCategories = PRIORITY_DEFECT_CATEGORIES;
   protected readonly instructionsMax = MANAGER_INSTRUCTIONS_MAX;
 
+  /** Id nhiệm vụ nháp đang sửa (`?editMissionId=`); `null` khi tạo mới. */
   protected readonly editingMissionId = signal<string | null>(null);
-  protected readonly editingMission = signal<Mission | null>(null);
+  /** Nội dung nháp đã lưu trên server, có sau khi tải xong. */
+  protected readonly editingDraft = signal<DraftMission | null>(null);
   protected readonly readyAssessments = signal<readonly PreMissionAssessment[]>([]);
   protected readonly loadingList = signal(false);
   protected readonly assessment = signal<PreMissionAssessment | null>(null);
@@ -91,11 +105,13 @@ export class MissionCreate implements OnDestroy {
   protected readonly selectedDroneId = computed(() => this.selectedDroneIds()[0] ?? '');
   protected readonly selectedPriorityDefects = signal<readonly string[]>([]);
   protected readonly openRoleDropdown = signal<PersonnelRoleKey | null>(null);
+  protected readonly openDroneDropdown = signal(false);
   protected readonly roleSearch = signal<Record<PersonnelRoleKey, string>>({
     INSPECTOR: '',
     ANALYST: '',
     TECHNICIAN: '',
   });
+  protected readonly droneSearch = signal('');
   private readonly priority = signal<MissionPriority>('NORMAL');
 
   /** Same key while an unchanged request is retried; a new key once the request changes (`IDEMPOTENCY_KEY_REUSED`). */
@@ -116,8 +132,12 @@ export class MissionCreate implements OnDestroy {
 
   protected readonly isAssessmentUsable = computed(() => {
     const a = this.assessment();
-    const isReadyStatus = (a?.status ?? '').toUpperCase() === 'READY';
-    return !!a && isReadyStatus && !a.completedMissionId && !isExpired(a);
+    if (!a) return false;
+    const isReadyStatus = (a.status ?? '').toUpperCase() === 'READY';
+    // Hồ sơ đã có nháp thì BE trả `completedMissionId` = id nháp; đang sửa chính nháp đó thì hồ sơ vẫn dùng được.
+    const usedByAnotherMission =
+      Boolean(a.completedMissionId) && a.completedMissionId !== this.editingMissionId();
+    return isReadyStatus && !usedByAnotherMission && !isExpired(a);
   });
 
   /** Cấu hình định mức nhân sự và giới hạn UAV được thiết lập từ hồ sơ (FindingsJson). */
@@ -131,20 +151,32 @@ export class MissionCreate implements OnDestroy {
     if (raw) {
       try {
         const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-        if (typeof parsed?.inspectorCount === 'number') reqInspectors = Math.max(1, parsed.inspectorCount);
-        else if (typeof parsed?.requiredInspectors === 'number') reqInspectors = Math.max(1, parsed.requiredInspectors);
-        if (typeof parsed?.analystCount === 'number') reqAnalysts = Math.max(1, parsed.analystCount);
-        else if (typeof parsed?.requiredAnalysts === 'number') reqAnalysts = Math.max(1, parsed.requiredAnalysts);
-        if (typeof parsed?.technicianCount === 'number') reqTechnicians = Math.max(1, parsed.technicianCount);
-        else if (typeof parsed?.requiredTechnicians === 'number') reqTechnicians = Math.max(1, parsed.requiredTechnicians);
-        if (typeof parsed?.maxDronesLimit === 'number') maxDronesLimit = Math.max(1, parsed.maxDronesLimit);
+        if (typeof parsed?.inspectorCount === 'number')
+          reqInspectors = Math.max(1, parsed.inspectorCount);
+        else if (typeof parsed?.requiredInspectors === 'number')
+          reqInspectors = Math.max(1, parsed.requiredInspectors);
+        if (typeof parsed?.analystCount === 'number')
+          reqAnalysts = Math.max(1, parsed.analystCount);
+        else if (typeof parsed?.requiredAnalysts === 'number')
+          reqAnalysts = Math.max(1, parsed.requiredAnalysts);
+        if (typeof parsed?.technicianCount === 'number')
+          reqTechnicians = Math.max(1, parsed.technicianCount);
+        else if (typeof parsed?.requiredTechnicians === 'number')
+          reqTechnicians = Math.max(1, parsed.requiredTechnicians);
+        if (typeof parsed?.maxDronesLimit === 'number')
+          maxDronesLimit = Math.max(1, parsed.maxDronesLimit);
       } catch {
         // Giữ định mức mặc định nếu findings không phải JSON hợp lệ
       }
     }
-    if (typeof assessment?.inspectorCount === 'number') reqInspectors = Math.max(1, assessment.inspectorCount);
-    if (typeof assessment?.analystCount === 'number') reqAnalysts = Math.max(1, assessment.analystCount);
-    if (typeof assessment?.technicianCount === 'number') reqTechnicians = Math.max(1, assessment.technicianCount);
+    if (typeof assessment?.inspectorCount === 'number')
+      reqInspectors = Math.max(1, assessment.inspectorCount);
+    if (typeof assessment?.analystCount === 'number')
+      reqAnalysts = Math.max(1, assessment.analystCount);
+    if (typeof assessment?.technicianCount === 'number')
+      reqTechnicians = Math.max(1, assessment.technicianCount);
+    if (typeof assessment?.maxDronesLimit === 'number')
+      maxDronesLimit = Math.max(1, assessment.maxDronesLimit);
     return { reqInspectors, reqAnalysts, reqTechnicians, maxDronesLimit };
   });
 
@@ -153,7 +185,10 @@ export class MissionCreate implements OnDestroy {
   protected readonly eligiblePersonnel = computed<readonly PersonnelCandidate[]>(() =>
     [...(this.assessment()?.personnelCandidates ?? [])]
       .filter((p) => p.isEligible)
-      .sort((a, b) => (ROLE_ORDER[a.role] ?? 9) - (ROLE_ORDER[b.role] ?? 9) || a.name.localeCompare(b.name)),
+      .sort(
+        (a, b) =>
+          (ROLE_ORDER[a.role] ?? 9) - (ROLE_ORDER[b.role] ?? 9) || a.name.localeCompare(b.name),
+      ),
   );
 
   protected readonly ineligiblePersonnelCount = computed(
@@ -188,9 +223,11 @@ export class MissionCreate implements OnDestroy {
     return this.eligibleDrones().filter((d) => ids.has(d.id));
   });
 
-  protected readonly availableDronesForSelect = computed<readonly UavCandidate[]>(() => {
-    const selected = new Set(this.selectedDroneIds());
-    return this.eligibleDrones().filter((d) => !selected.has(d.id));
+  protected readonly filteredEligibleDrones = computed<readonly UavCandidate[]>(() => {
+    const keyword = this.droneSearch().trim().toLowerCase();
+    const list = this.eligibleDrones();
+    if (!keyword) return list;
+    return list.filter((d) => this.formatDroneOption(d).toLowerCase().includes(keyword));
   });
 
   protected readonly roleDropdownGroups = computed(() => {
@@ -225,9 +262,7 @@ export class MissionCreate implements OnDestroy {
     });
   });
 
-  protected readonly primaryDrone = computed(
-    () => this.selectedDrones()[0] ?? null,
-  );
+  protected readonly primaryDrone = computed(() => this.selectedDrones()[0] ?? null);
 
   protected readonly isEmergency = computed(() => this.priority() === 'EMERGENCY');
 
@@ -254,36 +289,7 @@ export class MissionCreate implements OnDestroy {
     const editMissionId = this.route.snapshot.queryParamMap.get('editMissionId');
     if (editMissionId && isValidGuid(editMissionId)) {
       this.editingMissionId.set(editMissionId);
-      this.missionsApi
-        .get(editMissionId)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe({
-          next: (m) => {
-            if (normalizeMissionStatus(m.status) !== 'Draft') {
-              this.error.set('Nhiệm vụ đã giao nên nguồn lực và lịch bay đã bị khóa. Hãy hủy nhiệm vụ và tạo mới.');
-              void this.router.navigate(['/missions', editMissionId]);
-              return;
-            }
-            this.editingMission.set(m);
-            this.form.patchValue({
-              title: m.title,
-              description: m.description,
-              priority: m.priority ?? 'NORMAL',
-              objective: m.objective ?? 'PERIODIC_INSPECTION',
-              emergencyReason: m.emergencyReason ?? '',
-              isImmediate: false,
-              managerInstructions: m.managerInstructions ?? '',
-            });
-            if (this.editMapInitTimer !== null) clearTimeout(this.editMapInitTimer);
-            this.editMapInitTimer = setTimeout(() => {
-              this.editMapInitTimer = null;
-              this.initEditMap(m);
-            }, 80);
-          },
-          error: (err: unknown) => {
-            this.error.set(describeHttpError(err, 'Không thể tải thông tin nhiệm vụ để chỉnh sửa.'));
-          },
-        });
+      this.loadDraftForEdit(editMissionId);
       return;
     }
 
@@ -294,14 +300,13 @@ export class MissionCreate implements OnDestroy {
       this.selectAssessment(assessmentId);
     }
 
-    this.route.queryParamMap
-      ?.pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((params) => {
-        const nextId = params.get('assessmentId')?.trim() ?? '';
-        if (!nextId || !isValidGuid(nextId)) return;
-        if (nextId === this.assessment()?.id || nextId === this.form.controls.assessmentId.value) return;
-        this.selectAssessment(nextId);
-      });
+    this.route.queryParamMap?.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
+      const nextId = params.get('assessmentId')?.trim() ?? '';
+      if (!nextId || !isValidGuid(nextId)) return;
+      if (nextId === this.assessment()?.id || nextId === this.form.controls.assessmentId.value)
+        return;
+      this.selectAssessment(nextId);
+    });
   }
 
   protected onAssessmentSelect(event: Event): void {
@@ -327,29 +332,40 @@ export class MissionCreate implements OnDestroy {
   }
 
   protected onDocumentClick(event: Event): void {
-    if (!this.openRoleDropdown()) return;
+    if (!this.openRoleDropdown() && !this.openDroneDropdown()) return;
     const target = event.target as Node | null;
     if (!target || !this.hostRef.nativeElement.contains(target)) {
-      this.openRoleDropdown.set(null);
+      this.closeRoleDropdowns();
       return;
     }
     const element = target instanceof Element ? target : target.parentElement;
     if (!element?.closest('.role-dropdown-container')) {
-      this.openRoleDropdown.set(null);
+      this.closeRoleDropdowns();
     }
   }
 
   protected toggleRoleDropdown(role: PersonnelRoleKey): void {
+    this.openDroneDropdown.set(false);
     this.openRoleDropdown.update((current) => (current === role ? null : role));
+  }
+
+  protected toggleDroneDropdown(): void {
+    this.openRoleDropdown.set(null);
+    this.openDroneDropdown.update((open) => !open);
   }
 
   protected closeRoleDropdowns(): void {
     this.openRoleDropdown.set(null);
+    this.openDroneDropdown.set(false);
   }
 
   protected onRoleSearchInput(role: PersonnelRoleKey, event: Event): void {
     const query = (event.target as HTMLInputElement).value;
     this.roleSearch.update((prev) => ({ ...prev, [role]: query }));
+  }
+
+  protected onDroneSearchInput(event: Event): void {
+    this.droneSearch.set((event.target as HTMLInputElement).value);
   }
 
   protected removePersonnel(person: PersonnelCandidate): void {
@@ -365,7 +381,9 @@ export class MissionCreate implements OnDestroy {
       return;
     }
 
-    const alreadySelectedForAnotherRole = this.selectedPersonnel().some((selected) => selected.id === person.id);
+    const alreadySelectedForAnotherRole = this.selectedPersonnel().some(
+      (selected) => selected.id === person.id,
+    );
     if (alreadySelectedForAnotherRole) {
       this.showSubmitError('Mỗi nhân sự chỉ được chọn cho một vai trò trong cùng nhiệm vụ.');
       return;
@@ -374,33 +392,12 @@ export class MissionCreate implements OnDestroy {
     this.selectedPersonnelIds.update((keys) => [...keys, key]);
   }
 
-  protected onSingleDroneSelect(event: Event): void {
-    const id = (event.target as HTMLSelectElement).value.trim();
-    if (!id) {
-      this.selectedDroneIds.set([]);
-      return;
-    }
-    this.selectDrone(id);
-  }
-
-  protected onMultiDroneSelect(event: Event): void {
-    const select = event.target as HTMLSelectElement;
-    const id = select.value.trim();
-    if (!id) return;
-    this.selectDrone(id);
-    select.value = '';
-  }
-
   protected removeDrone(id: string): void {
     this.selectedDroneIds.update((ids) => ids.filter((item) => item !== id));
   }
 
   protected formatDroneOption(drone: UavCandidate): string {
-    const parts = [
-      drone.code,
-      drone.model,
-      statusLabel(drone.technicalHealth),
-    ];
+    const parts = [drone.code, drone.model, statusLabel(drone.technicalHealth)];
     if (drone.suitability === 'SUITABLE_WITH_SPLIT') {
       parts.push(`Chia ${drone.estimatedFlightsNeeded ?? 2} chuyến`);
     }
@@ -409,15 +406,17 @@ export class MissionCreate implements OnDestroy {
 
   protected selectDrone(id: string): void {
     const limit = this.maxDronesLimit();
+    const current = this.selectedDroneIds();
     if (limit <= 1) {
-      this.selectedDroneIds.set([id]);
-    } else {
-      const current = this.selectedDroneIds();
-      if (current.includes(id)) {
-        this.selectedDroneIds.set(current.filter((x) => x !== id));
-      } else if (current.length < limit) {
-        this.selectedDroneIds.set([...current, id]);
-      }
+      const alreadySelected = current.includes(id);
+      this.selectedDroneIds.set(alreadySelected ? [] : [id]);
+      if (!alreadySelected) this.openDroneDropdown.set(false);
+      return;
+    }
+    if (current.includes(id)) {
+      this.selectedDroneIds.set(current.filter((x) => x !== id));
+    } else if (current.length < limit) {
+      this.selectedDroneIds.set([...current, id]);
     }
   }
 
@@ -426,7 +425,9 @@ export class MissionCreate implements OnDestroy {
   }
 
   protected toggleDefect(key: string): void {
-    this.selectedPriorityDefects.update((keys) => (keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]));
+    this.selectedPriorityDefects.update((keys) =>
+      keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key],
+    );
   }
 
   protected isPersonnelSelected(person: PersonnelCandidate): boolean {
@@ -440,6 +441,11 @@ export class MissionCreate implements OnDestroy {
 
   protected isDroneSelected(id: string): boolean {
     return this.selectedDroneIds().includes(id);
+  }
+
+  protected isDroneDisabled(id: string): boolean {
+    if (this.isDroneSelected(id)) return false;
+    return this.maxDronesLimit() > 1 && this.selectedDroneIds().length >= this.maxDronesLimit();
   }
 
   protected isDefectSelected(key: string): boolean {
@@ -469,55 +475,94 @@ export class MissionCreate implements OnDestroy {
           this.assessment.set(updated);
           this.pruneSelections();
           if ((updated.status ?? '').toUpperCase() !== 'READY') {
-            this.error.set('Sau khi đánh giá lại, hồ sơ không còn ở trạng thái READY. Vui lòng xử lý tại không gian đánh giá.');
+            this.error.set(
+              'Sau khi đánh giá lại, hồ sơ không còn ở trạng thái READY. Vui lòng xử lý tại không gian đánh giá.',
+            );
           }
         },
-        error: (err: unknown) => this.error.set(describeHttpError(err, 'Không thể đánh giá lại mức sẵn sàng nguồn lực.')),
+        error: (err: unknown) =>
+          this.error.set(describeHttpError(err, 'Không thể đánh giá lại mức sẵn sàng nguồn lực.')),
+      });
+  }
+
+  /**
+   * Lưu bản nháp xuống server. BE cho lưu khi chưa chọn đủ người/UAV, nên ở đây chỉ kiểm tra tên, chỉ thị
+   * và hạn xác nhận; đủ định mức được kiểm tra khi bấm "Gửi xác nhận".
+   */
+  protected saveDraft(): void {
+    this.error.set('');
+    const a = this.assessment();
+    if (!a || !this.isAssessmentUsable()) {
+      this.showSubmitError('Vui lòng chọn hồ sơ đánh giá tiền khả thi ở trạng thái Sẵn sàng.');
+      return;
+    }
+    if (this.form.controls.title.invalid) {
+      this.form.controls.title.markAsTouched();
+      this.showSubmitError('Tên nhiệm vụ phải có ít nhất 5 ký tự để lưu bản nháp.');
+      return;
+    }
+    if (this.form.controls.managerInstructions.invalid) {
+      this.form.controls.managerInstructions.markAsTouched();
+      this.showSubmitError('Chỉ thị của quản lý tối đa 2.000 ký tự.');
+      return;
+    }
+    const deadline = this.resolveDeadline(this.form.controls.confirmationDeadline.value, a);
+    if (deadline === false) return;
+    const fields = this.buildMissionFields(deadline);
+
+    const draftId = this.editingMissionId();
+    if (draftId) {
+      this.setBusy(true);
+      this.missionsApi
+        .updateDraft(draftId, fields)
+        .pipe(
+          takeUntilDestroyed(this.destroyRef),
+          finalize(() => this.setBusy(false)),
+        )
+        .subscribe({
+          next: (draft) => {
+            this.editingDraft.set(draft);
+            this.toast.success('Đã lưu bản nháp nhiệm vụ.');
+          },
+          error: (err: unknown) =>
+            this.showMissionSaveError(err, 'Không thể lưu bản nháp nhiệm vụ.'),
+        });
+      return;
+    }
+
+    const body: Omit<CreateMissionFromAssessmentRequest, 'idempotencyKey'> = {
+      assessmentId: a.id,
+      ...fields,
+      saveAsDraft: true,
+    };
+    const request: CreateMissionFromAssessmentRequest = {
+      ...body,
+      idempotencyKey: this.idempotency.keyFor(body),
+    };
+    this.setBusy(true);
+    this.preMissionApi
+      .createMission(request)
+      .pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.setBusy(false)),
+      )
+      .subscribe({
+        next: (mission) => {
+          this.toast.success('Đã lưu bản nháp nhiệm vụ.');
+          // Trang chi tiết nhiệm vụ nháp có nút "Chỉnh sửa" và "Xác nhận bản nháp".
+          if (mission.id) {
+            void this.router.navigate(['/missions', mission.id]);
+          } else {
+            void this.router.navigate(['/missions']);
+          }
+        },
+        error: (err: unknown) => this.showMissionSaveError(err, 'Không thể lưu bản nháp nhiệm vụ.'),
       });
   }
 
   protected submit(): void {
     this.error.set('');
     const f = this.form.getRawValue();
-
-    if (this.editingMissionId()) {
-      const editId = this.editingMissionId()!;
-      if (normalizeMissionStatus(this.editingMission()?.status) !== 'Draft') {
-        this.showSubmitError('Chỉ nhiệm vụ ở trạng thái Bản nháp mới được chỉnh sửa.');
-        return;
-      }
-      if (this.form.invalid) {
-        this.form.markAllAsTouched();
-        this.showSubmitError('Tên nhiệm vụ phải có ít nhất 5 ký tự. Vui lòng điền đủ các trường bắt buộc.');
-        return;
-      }
-      this.busy.set(true);
-      this.syncAssessmentSelectDisabled();
-      this.missionsApi
-        .update(editId, {
-          title: f.title.trim(),
-          description: f.description.trim() || undefined,
-          priority: f.priority,
-          objective: f.objective,
-          managerInstructions: f.managerInstructions.trim() || undefined,
-        })
-        .pipe(
-          takeUntilDestroyed(this.destroyRef),
-          finalize(() => {
-            this.busy.set(false);
-            this.syncAssessmentSelectDisabled();
-          }),
-        )
-        .subscribe({
-          next: () => {
-            void this.router.navigate(['/missions', editId], { queryParams: { updated: 'true' } });
-          },
-          error: (err: unknown) => {
-            this.showSubmitError(describeHttpError(err, 'Không thể cập nhật thông tin nhiệm vụ bản nháp.'));
-          },
-        });
-      return;
-    }
 
     const a = this.assessment();
     const selectedAssessmentId = this.form.controls.assessmentId.value.trim();
@@ -527,12 +572,16 @@ export class MissionCreate implements OnDestroy {
     }
     this.form.controls.assessmentId.setValue(a.id, { emitEvent: false });
     if (!this.isAssessmentUsable()) {
-      this.showSubmitError('Hồ sơ đánh giá đã hết hạn, đã tạo nhiệm vụ hoặc chưa ở trạng thái READY.');
+      this.showSubmitError(
+        'Hồ sơ đánh giá đã hết hạn, đã tạo nhiệm vụ hoặc chưa ở trạng thái READY.',
+      );
       return;
     }
     if (f.priority === 'EMERGENCY' && f.emergencyReason.trim().length < 10) {
       this.form.controls.emergencyReason.markAsTouched();
-      this.showSubmitError('Lý do khẩn cấp bắt buộc nhập tối thiểu 10 ký tự khi chọn mức ưu tiên Khẩn cấp.');
+      this.showSubmitError(
+        'Lý do khẩn cấp bắt buộc nhập tối thiểu 10 ký tự khi chọn mức ưu tiên Khẩn cấp.',
+      );
       return;
     }
     if (f.managerInstructions.length > MANAGER_INSTRUCTIONS_MAX) {
@@ -542,7 +591,9 @@ export class MissionCreate implements OnDestroy {
     }
     if (this.form.invalid) {
       this.form.markAllAsTouched();
-      this.showSubmitError('Tên nhiệm vụ phải có ít nhất 5 ký tự. Vui lòng điền đủ các trường bắt buộc.');
+      this.showSubmitError(
+        'Tên nhiệm vụ phải có ít nhất 5 ký tự. Vui lòng điền đủ các trường bắt buộc.',
+      );
       return;
     }
     const personnel = this.selectedPersonnel();
@@ -569,72 +620,129 @@ export class MissionCreate implements OnDestroy {
       this.showSubmitError('Vui lòng chọn ít nhất một UAV từ danh sách ứng viên của hồ sơ.');
       return;
     }
-    if (droneIds.length > cfg.maxDronesLimit) {
+    if (droneIds.length !== cfg.maxDronesLimit) {
       this.showSubmitError(
-        `Số lượng UAV được chọn (${droneIds.length}) vượt quá giới hạn tối đa (${cfg.maxDronesLimit}) theo hồ sơ đánh giá.`,
+        `Phải chọn đúng số lượng UAV theo hồ sơ đánh giá: đã chọn ${droneIds.length}/${cfg.maxDronesLimit} UAV.`,
       );
       return;
     }
     const deadline = this.resolveDeadline(f.confirmationDeadline, a);
     if (deadline === false) return;
+    const fields = this.buildMissionFields(deadline);
 
-    // Người đầu tiên là Inspector chính (backend lấy Personnel[0] làm người phụ trách).
-    const orderedPersonnel: MissionPersonnelAssignment[] = [...personnel]
-      .sort((x, y) => (ROLE_ORDER[x.role] ?? 9) - (ROLE_ORDER[y.role] ?? 9))
-      .map((p) => ({ userId: p.id, role: p.role, isRequired: true }));
+    const draftId = this.editingMissionId();
+    if (draftId) {
+      this.saveAndDispatchDraft(draftId, fields);
+      return;
+    }
 
     const body: Omit<CreateMissionFromAssessmentRequest, 'idempotencyKey'> = {
       assessmentId: a.id,
-      title: f.title.trim(),
-      description: f.description.trim() || null,
-      personnel: orderedPersonnel,
-      droneIds: droneIds,
-      priority: f.priority,
-      objective: f.objective || 'PERIODIC_INSPECTION',
-      priorityDefects: this.selectedPriorityDefects().length ? [...this.selectedPriorityDefects()] : null,
-      emergencyReason: f.priority === 'EMERGENCY' ? f.emergencyReason.trim() : null,
-      isImmediate: false,
-      confirmationDeadline: deadline,
-      managerInstructions: f.managerInstructions.trim() || null,
+      ...fields,
     };
-    const request: CreateMissionFromAssessmentRequest = { ...body, idempotencyKey: this.idempotency.keyFor(body) };
+    const request: CreateMissionFromAssessmentRequest = {
+      ...body,
+      idempotencyKey: this.idempotency.keyFor(body),
+    };
 
-    this.busy.set(true);
-    this.syncAssessmentSelectDisabled();
+    this.setBusy(true);
     this.toast.suppressTag('mission-create', 30_000);
     this.toast.suppressTag(toastActionKey('mission-create', request.assessmentId), 30_000);
     this.preMissionApi
       .createMission(request)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
-        finalize(() => {
-          this.busy.set(false);
-          this.syncAssessmentSelectDisabled();
-        }),
+        finalize(() => this.setBusy(false)),
       )
       .subscribe({
         next: (mission) => {
           if (mission.id) this.toast.suppressTag(toastActionKey('mission-create', mission.id));
           this.toast.action('mission-create', mission.id);
           if (mission.id) {
-            void this.router.navigate(['/missions', mission.id], { queryParams: { created: 'true' } });
+            void this.router.navigate(['/missions', mission.id], {
+              queryParams: { created: 'true' },
+            });
           } else {
             void this.router.navigate(['/missions']);
           }
         },
-        error: (err: unknown) => {
-          if (err instanceof HttpErrorResponse && err.status === 409) {
-            this.showSubmitError('Nhân sự hoặc UAV bị trùng khung giờ. Vui lòng chọn nguồn lực khác hoặc đánh giá lại hồ sơ.');
-            return;
-          }
-          this.showSubmitError(describeHttpError(err, 'Không thể tạo nhiệm vụ từ hồ sơ đánh giá. Vui lòng thử lại.'));
-        },
+        error: (err: unknown) =>
+          this.showMissionSaveError(
+            err,
+            'Không thể tạo nhiệm vụ từ hồ sơ đánh giá. Vui lòng thử lại.',
+          ),
       });
+  }
+
+  /**
+   * Gửi xác nhận nháp đang sửa: lưu lựa chọn hiện tại (`PUT /draft`) rồi `POST /dispatch`. BE kiểm tra lại đủ
+   * định mức và khóa lịch; nếu trượt thì nháp vẫn giữ phần vừa lưu để sửa tiếp.
+   */
+  private saveAndDispatchDraft(draftId: string, fields: UpdateDraftMissionRequest): void {
+    this.setBusy(true);
+    this.missionsApi
+      .updateDraft(draftId, fields)
+      .pipe(
+        switchMap(() => this.missionsApi.dispatchDraft(draftId, fields.confirmationDeadline)),
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.setBusy(false)),
+      )
+      .subscribe({
+        next: () => {
+          this.toast.success('Đã gửi xác nhận nhiệm vụ tới các thành viên.');
+          void this.router.navigate(['/missions', draftId]);
+        },
+        error: (err: unknown) =>
+          this.showMissionSaveError(
+            err,
+            'Không thể gửi xác nhận nhiệm vụ bản nháp. Vui lòng thử lại.',
+          ),
+      });
+  }
+
+  /** Trường nhiệm vụ dùng chung cho tạo mới, lưu nháp và gửi xác nhận nháp. */
+  private buildMissionFields(deadline: string | null): UpdateDraftMissionRequest {
+    const f = this.form.getRawValue();
+    // Người đầu tiên là Inspector chính (backend lấy Personnel[0] làm người phụ trách).
+    const orderedPersonnel: MissionPersonnelAssignment[] = [...this.selectedPersonnel()]
+      .sort((x, y) => (ROLE_ORDER[x.role] ?? 9) - (ROLE_ORDER[y.role] ?? 9))
+      .map((p) => ({ userId: p.id, role: p.role, isRequired: true }));
+    const priorityDefects = this.selectedPriorityDefects();
+    return {
+      title: f.title.trim(),
+      description: f.description.trim() || null,
+      personnel: orderedPersonnel,
+      droneIds: [...this.selectedDroneIds()],
+      priority: f.priority,
+      objective: f.objective || 'PERIODIC_INSPECTION',
+      priorityDefects: priorityDefects.length ? [...priorityDefects] : null,
+      emergencyReason: f.priority === 'EMERGENCY' ? f.emergencyReason.trim() : null,
+      isImmediate: false,
+      confirmationDeadline: deadline,
+      managerInstructions: f.managerInstructions.trim() || null,
+    };
+  }
+
+  private setBusy(value: boolean): void {
+    this.busy.set(value);
+    this.syncAssessmentSelectDisabled();
   }
 
   private showSubmitError(message: string): void {
     this.error.set(message);
     this.toast.error(message);
+  }
+
+  /** Lỗi khi tạo/lưu/gửi nhiệm vụ. 409 không kèm mã nghiệp vụ đã biết là trùng lịch nhân sự/UAV lúc khóa lịch. */
+  private showMissionSaveError(err: unknown, fallback: string): void {
+    const { status, code } = readBackendError(err);
+    if (status === 409 && !businessErrorMessage(code)) {
+      this.showSubmitError(
+        'Nhân sự hoặc UAV bị trùng khung giờ. Vui lòng chọn nguồn lực khác hoặc đánh giá lại hồ sơ.',
+      );
+      return;
+    }
+    this.showSubmitError(describeHttpError(err, fallback));
   }
 
   /**
@@ -683,13 +791,15 @@ export class MissionCreate implements OnDestroy {
           this.form.controls.assessmentId.setValue(a.id, { emitEvent: false });
           this.idempotency.reset();
           if (!this.form.controls.title.value) {
-            this.form.controls.title.setValue(`Kiểm tra ${a.regionName || 'khu vực'} [${a.assessmentCode}]`);
+            this.form.controls.title.setValue(
+              `Kiểm tra ${a.regionName || 'khu vực'} [${a.assessmentCode}]`,
+            );
           }
           this.form.controls.confirmationDeadline.setValue(defaultDeadline(a));
           if (!this.isAssessmentUsable()) {
             this.error.set(
               a.completedMissionId
-                ? 'Hồ sơ này đã được dùng để tạo nhiệm vụ.'
+                ? 'Hồ sơ này đã có nhiệm vụ (đã gửi hoặc đang là bản nháp). Mở nhiệm vụ đó trong danh sách nhiệm vụ để tiếp tục.'
                 : 'Hồ sơ này chưa ở trạng thái READY hoặc đã hết hạn hiệu lực, không thể tạo nhiệm vụ.',
             );
           }
@@ -698,17 +808,103 @@ export class MissionCreate implements OnDestroy {
         error: (err: unknown) => {
           this.assessment.set(null);
           this.form.controls.assessmentId.setValue('', { emitEvent: false });
-          this.showSubmitError(describeHttpError(err, 'Không thể tải hồ sơ đánh giá tiền khả thi.'));
+          this.showSubmitError(
+            describeHttpError(err, 'Không thể tải hồ sơ đánh giá tiền khả thi.'),
+          );
         },
       });
   }
 
   private syncAssessmentSelectDisabled(): void {
     const control = this.form.controls.assessmentId;
-    if (this.loadingAssessment() || this.busy()) {
+    // Nháp luôn gắn hồ sơ đã chọn lúc tạo, nên khi sửa nháp không cho đổi hồ sơ.
+    const locked = this.loadingAssessment() || this.busy() || Boolean(this.editingMissionId());
+    if (locked) {
       control.disable({ emitEvent: false });
     } else {
       control.enable({ emitEvent: false });
+    }
+  }
+
+  /** Mở lại nháp: đọc nội dung nháp rồi tải hồ sơ gắn với nháp để có danh sách ứng viên. */
+  private loadDraftForEdit(missionId: string): void {
+    this.loadingAssessment.set(true);
+    this.syncAssessmentSelectDisabled();
+    this.missionsApi
+      .getDraft(missionId)
+      .pipe(
+        switchMap((draft) =>
+          this.preMissionApi
+            .get(draft.assessmentId)
+            .pipe(map((assessment) => ({ draft, assessment }))),
+        ),
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => {
+          this.loadingAssessment.set(false);
+          this.syncAssessmentSelectDisabled();
+        }),
+      )
+      .subscribe({
+        next: ({ draft, assessment }) => {
+          this.editingDraft.set(draft);
+          this.assessment.set(assessment);
+          this.form.controls.assessmentId.setValue(assessment.id, { emitEvent: false });
+          this.applyDraftToForm(draft);
+        },
+        error: (err: unknown) => {
+          // BE trả INVALID_MISSION_STATE khi nhiệm vụ không còn là nháp (đã gửi xác nhận).
+          if (readBackendError(err).code === 'INVALID_MISSION_STATE') {
+            this.error.set(
+              'Nhiệm vụ đã giao nên nguồn lực và lịch bay đã bị khóa. Hãy hủy nhiệm vụ và tạo mới.',
+            );
+            void this.router.navigate(['/missions', missionId]);
+            return;
+          }
+          this.showSubmitError(
+            describeHttpError(err, 'Không thể tải nhiệm vụ bản nháp để chỉnh sửa.'),
+          );
+        },
+      });
+  }
+
+  /** Đổ nội dung nháp vào form. Người/UAV không còn đủ điều kiện theo hồ sơ thì bỏ ra và báo cho người dùng. */
+  private applyDraftToForm(draft: DraftMission): void {
+    this.form.patchValue({
+      title: draft.title,
+      description: draft.description ?? '',
+      priority: draft.priority,
+      objective: draft.objective,
+      emergencyReason: draft.emergencyReason ?? '',
+      confirmationDeadline: draft.confirmationDeadline
+        ? toDatetimeLocal(new Date(draft.confirmationDeadline))
+        : '',
+      managerInstructions: draft.managerInstructions ?? '',
+    });
+
+    const restoredKeys: string[] = [];
+    let droppedCount = 0;
+    for (const member of draft.personnel) {
+      const candidate = this.eligiblePersonnel().find(
+        (person) => person.id === member.userId && person.role === member.role,
+      );
+      if (candidate) {
+        restoredKeys.push(this.personnelSelectionKey(candidate));
+      } else {
+        droppedCount += 1;
+      }
+    }
+    const eligibleDroneIds = new Set(this.eligibleDrones().map((drone) => drone.id));
+    const restoredDroneIds = draft.droneIds.filter((id) => eligibleDroneIds.has(id));
+    droppedCount += draft.droneIds.length - restoredDroneIds.length;
+
+    this.selectedPersonnelIds.set(restoredKeys);
+    this.selectedDroneIds.set(restoredDroneIds);
+    this.selectedPriorityDefects.set([...draft.priorityDefects]);
+
+    if (droppedCount > 0) {
+      this.error.set(
+        `Có ${droppedCount} nhân sự/UAV trong bản nháp không còn đủ điều kiện theo hồ sơ. Vui lòng chọn lại trước khi gửi xác nhận.`,
+      );
     }
   }
 
@@ -721,7 +917,10 @@ export class MissionCreate implements OnDestroy {
         finalize(() => this.loadingList.set(false)),
       )
       .subscribe({
-        next: (page) => this.readyAssessments.set(page.items.filter((a) => !a.completedMissionId && !isExpired(a))),
+        next: (page) =>
+          this.readyAssessments.set(
+            page.items.filter((a) => !a.completedMissionId && !isExpired(a)),
+          ),
         error: (err: unknown) => {
           this.readyAssessments.set([]);
           this.toast.error(describeHttpError(err, 'Không thể tải danh sách hồ sơ đánh giá.'));
@@ -753,12 +952,15 @@ export class MissionCreate implements OnDestroy {
       initialSelected.push(this.personnelSelectionKey(candidate));
     }
     this.selectedPersonnelIds.set(initialSelected);
-    const firstDrone = this.eligibleDrones().find((d) => d.isAvailable !== false) ?? this.eligibleDrones()[0];
+    const firstDrone =
+      this.eligibleDrones().find((d) => d.isAvailable !== false) ?? this.eligibleDrones()[0];
     this.selectedDroneIds.set(firstDrone ? [firstDrone.id] : []);
   }
 
   private pruneSelections(): void {
-    const personnelKeys = new Set(this.eligiblePersonnel().map((person) => this.personnelSelectionKey(person)));
+    const personnelKeys = new Set(
+      this.eligiblePersonnel().map((person) => this.personnelSelectionKey(person)),
+    );
     this.selectedPersonnelIds.update((keys) => keys.filter((key) => personnelKeys.has(key)));
     const droneIds = new Set(this.eligibleDrones().map((d) => d.id));
     this.selectedDroneIds.update((ids) => ids.filter((id) => droneIds.has(id)));
@@ -768,85 +970,17 @@ export class MissionCreate implements OnDestroy {
     this.selectedPersonnelIds.set([]);
     this.selectedDroneIds.set([]);
     this.openRoleDropdown.set(null);
+    this.openDroneDropdown.set(false);
     this.roleSearch.set({ INSPECTOR: '', ANALYST: '', TECHNICIAN: '' });
+    this.droneSearch.set('');
   }
 
   private personnelSelectionKey(person: PersonnelCandidate): string {
-    const sameUserCandidates = this.eligiblePersonnel().filter((candidate) => candidate.id === person.id);
+    const sameUserCandidates = this.eligiblePersonnel().filter(
+      (candidate) => candidate.id === person.id,
+    );
     if (sameUserCandidates.length > 1) return `${person.id}:${person.role}`;
     return person.id;
-  }
-
-  ngOnDestroy(): void {
-    this.destroyEditMap();
-  }
-
-  private destroyEditMap(): void {
-    if (this.editMapInitTimer !== null) {
-      clearTimeout(this.editMapInitTimer);
-      this.editMapInitTimer = null;
-    }
-    if (this.editMapResizeTimer !== null) {
-      clearTimeout(this.editMapResizeTimer);
-      this.editMapResizeTimer = null;
-    }
-    this.editMapMarkers.forEach((marker) => marker.remove());
-    this.editMapMarkers = [];
-    this.editMap?.remove();
-    this.editMap = null;
-  }
-
-  private initEditMap(mission: Mission): void {
-    const container = this.editMapContainer()?.nativeElement;
-    if (!container) return;
-    this.destroyEditMap();
-
-    const validTargets = filterValidCoordinates(mission.targets, (t) => ({
-      latitude: t.latitude,
-      longitude: t.longitude,
-    }));
-    const coords: [number, number][] = validTargets.map((t) => [t.longitude!, t.latitude!]);
-    const mode = resolveLocalMapMode(
-      validTargets.map((t) => ({ latitude: t.latitude!, longitude: t.longitude! })),
-    );
-
-    const map = createLocalGisMap(container, {
-      mode,
-      zoom: 13,
-      onFallbackToSchematic: () => {
-        if (this.editMap && coords.length > 1) {
-          setLocalGisRouteLine(this.editMap, coords, { color: '#1d4f91', width: 3 });
-        }
-      },
-    });
-    this.editMap = map;
-    if (!map) return;
-
-    validTargets.forEach((t, idx) => {
-      const sequence = t.sequence || idx + 1;
-      const isStart = idx === 0;
-      const isEnd = validTargets.length > 1 && idx === validTargets.length - 1;
-      const pinBg = isStart ? '#1d4f91' : isEnd ? '#0f766e' : '#0284c7';
-      const pin = document.createElement('div');
-      pin.className = 'edit-map-pin-wrap';
-      pin.title = `${sequence}. ${t.towerCode}`;
-      pin.textContent = String(sequence);
-      pin.style.cssText =
-        `width:24px;height:24px;border-radius:50%;background:${pinBg};color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;box-shadow:0 2px 6px rgba(15,23,42,.3);`;
-
-      this.editMapMarkers.push(new Marker({ element: pin }).setLngLat(coords[idx]).addTo(map));
-    });
-
-    if (coords.length > 1) {
-      setLocalGisRouteLine(map, coords, { color: '#1d4f91', width: 3 });
-    }
-    if (coords.length > 0) {
-      fitLocalGisBounds(map, coords, 36, 16);
-    }
-    this.editMapResizeTimer = setTimeout(() => {
-      this.editMapResizeTimer = null;
-      this.editMap?.resize();
-    }, 120);
   }
 
   private onPriorityChange(value: MissionPriority): void {

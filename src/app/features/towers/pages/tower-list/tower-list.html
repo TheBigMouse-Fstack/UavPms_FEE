@@ -189,20 +189,7 @@
       [busy]="saving()"
       [errorMessage]="formError()"
       (submitted)="save($event)"
-      (requestDelete)="closeForm(); askDelete($event)"
       (closed)="closeForm()"
-    />
-  }
-
-  @if (deleting(); as tower) {
-    <app-tower-confirm-dialog
-      title="Xóa cột điện"
-      [message]="'Xóa cột ' + tower.towerCode + '? Thao tác này không thể hoàn tác.'"
-      confirmLabel="Xóa"
-      [busy]="deleteBusy()"
-      [errorMessage]="deleteError()"
-      (confirmed)="confirmDelete()"
-      (closed)="deleting.set(null)"
     />
   }
 

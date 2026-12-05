@@ -145,8 +145,92 @@ const normalizePagination = (value: unknown, page: number, pageSize: number, cou
   };
 };
 
-const normalizeAnomaly = (value: unknown): TowerAnomaly => {
+export interface TowerAnomalyWithSeverity extends TowerAnomaly {
+  readonly severity?: string | number | null;
+  readonly severityWeight?: number | null;
+  readonly isEmergency?: boolean;
+}
+
+export interface TowerAnomalySeverityView {
+  readonly label: string;
+  readonly color: string;
+  readonly fontWeight: number;
+}
+
+/** Chuẩn hóa mức độ nghiêm trọng của bất thường sang nhãn tiếng Việt và màu chữ ngữ nghĩa. */
+export const resolveTowerAnomalySeverity = (anomaly: TowerAnomaly): TowerAnomalySeverityView => {
+  const extended = anomaly as TowerAnomalyWithSeverity;
+  if (extended.isEmergency === true) {
+    return { label: 'Khẩn cấp', color: '#b91c1c', fontWeight: 700 };
+  }
+
+  const raw = extended.severity ?? extended.severityWeight;
+  if (typeof raw === 'string') {
+    const key = raw.trim().toUpperCase().replace(/[\s_-]/g, '');
+    if (key === 'CRITICAL' || key === 'EMERGENCY' || key === 'KHANCAP' || key === 'KHẨNCẤP') {
+      return { label: 'Khẩn cấp', color: '#b91c1c', fontWeight: 700 };
+    }
+    if (key === 'HIGH' || key === 'CAO') {
+      return { label: 'Cao', color: '#b45309', fontWeight: 600 };
+    }
+    if (key === 'MEDIUM' || key === 'NORMAL' || key === 'MODERATE' || key === 'TRUNGBINH' || key === 'TRUNGBÌNH') {
+      return { label: 'Trung bình', color: '#1d4ed8', fontWeight: 600 };
+    }
+    if (key === 'LOW' || key === 'THAP' || key === 'THẤP') {
+      return { label: 'Thấp', color: '#475569', fontWeight: 600 };
+    }
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return mapNumericSeverity(parsed);
+    }
+  } else if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return mapNumericSeverity(raw);
+  }
+
+  return { label: '—', color: '#475569', fontWeight: 400 };
+};
+
+const mapNumericSeverity = (score: number): TowerAnomalySeverityView => {
+  // Hỗ trợ cả thang điểm chuẩn hóa 0..1 và thang điểm 1..5 từ backend.
+  if (score <= 1) {
+    if (score >= 0.85) return { label: 'Khẩn cấp', color: '#b91c1c', fontWeight: 700 };
+    if (score >= 0.65) return { label: 'Cao', color: '#b45309', fontWeight: 600 };
+    if (score >= 0.4) return { label: 'Trung bình', color: '#1d4ed8', fontWeight: 600 };
+    return { label: 'Thấp', color: '#475569', fontWeight: 600 };
+  }
+  if (score >= 4) return { label: 'Khẩn cấp', color: '#b91c1c', fontWeight: 700 };
+  if (score >= 3) return { label: 'Cao', color: '#b45309', fontWeight: 600 };
+  if (score >= 2) return { label: 'Trung bình', color: '#1d4ed8', fontWeight: 600 };
+  return { label: 'Thấp', color: '#475569', fontWeight: 600 };
+};
+
+const readSeverityValue = (source: Record<string, unknown> | null): string | number | null => {
+  if (!source) return null;
+  for (const key of ['severity', 'severityLevel', 'priority']) {
+    const val = source[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+  }
+  return null;
+};
+
+const readOptionalPositiveNumber = (source: Record<string, unknown> | null, key: string): number | null => {
+  if (!source) return null;
+  const val = source[key];
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) return val;
+  if (typeof val === 'string' && val.trim()) {
+    const parsed = Number(val);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return null;
+};
+
+const normalizeAnomaly = (value: unknown): TowerAnomalyWithSeverity => {
   const source = asRecord(value);
+  const severity = readSeverityValue(source);
+  const severityWeight = readOptionalPositiveNumber(source, 'severityWeight');
+  const isEmergency = source?.['isEmergency'] === true || source?.['isEmergencyClass'] === true;
+
   return {
     id: readString(source, 'id'),
     mediaId: readString(source, 'mediaId'),
@@ -160,6 +244,9 @@ const normalizeAnomaly = (value: unknown): TowerAnomaly => {
     detectedAt: readString(source, 'detectedAt'),
     validatedAt: optionalText(source, 'validatedAt'),
     validatedByName: readFirstString(source, ['validatedByName', 'reviewedByName', 'approvedByName', 'reviewerName']) || undefined,
+    ...(severity !== null ? { severity } : {}),
+    ...(severityWeight !== null ? { severityWeight } : {}),
+    ...(isEmergency ? { isEmergency: true } : {}),
   };
 };
 

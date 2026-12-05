@@ -252,8 +252,31 @@ export class Auth {
     return this.http.post(`${environment.apiBaseUrl}/auth/reset-password`, request);
   }
   changePassword(newPassword: string, oldPassword?: string) {
-    const body = oldPassword ? { oldPassword, newPassword } : { newPassword };
-    return this.http.post(`${environment.apiBaseUrl}/users/change-password`, body);
+    // Gửi kèm cả oldPassword và currentPassword để tương thích tên trường DTO của IdentityService.
+    const body = oldPassword
+      ? {
+          oldPassword,
+          currentPassword: oldPassword,
+          newPassword,
+          confirmPassword: newPassword,
+          confirmNewPassword: newPassword,
+        }
+      : {
+          newPassword,
+          confirmPassword: newPassword,
+          confirmNewPassword: newPassword,
+        };
+    return this.http.post(`${environment.apiBaseUrl}/users/change-password`, body).pipe(
+      tap(() => {
+        const current = this.sessionState();
+        if (current && current.user.mustChangePassword) {
+          this.setSession({
+            ...current,
+            user: { ...current.user, mustChangePassword: false },
+          });
+        }
+      }),
+    );
   }
   getProfile() {
     return this.http.get<unknown>(`${environment.apiBaseUrl}/users/me`).pipe(

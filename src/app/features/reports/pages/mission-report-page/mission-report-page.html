@@ -1,0 +1,39 @@
+<section class="app-page" aria-labelledby="mission-report-title" [attr.aria-busy]="loading()">
+  <header class="mission-report-header">
+    <div>
+      <h1 id="mission-report-title">Báo cáo nhiệm vụ</h1>
+      @if (report(); as current) {
+        <p>{{ current.missionCode }} · {{ current.title || '—' }}</p>
+      }
+    </div>
+    <a class="app-btn-secondary" [routerLink]="['/missions', missionId()]">Về nhiệm vụ</a>
+  </header>
+
+  @if (loading()) {
+    <p role="status">Đang tải hồ sơ nhiệm vụ…</p>
+  } @else if (error()) {
+    <p role="alert">{{ error() }}</p>
+    <button type="button" class="app-btn-secondary" (click)="retry()">Thử lại</button>
+  } @else if (report(); as current) {
+    <div class="mission-report-actions">
+      <button type="button" class="app-btn-secondary" [disabled]="downloading()" (click)="download('pdf')">Tải PDF</button>
+      <button type="button" class="app-btn-secondary" [disabled]="downloading()" (click)="download('excel')">Tải Excel</button>
+    </div>
+    <p>{{ findingStatusLabel() }}</p>
+    @for (section of current.sections; track $index) {
+      <section class="app-table-card mission-report-section">
+        <h2>{{ section.title }}</h2>
+        @if (section.entries.length) {
+          <dl>
+            @for (entry of section.entries; track $index) {
+              <dt>{{ entry.label }}</dt>
+              <dd>{{ entry.value || '—' }}</dd>
+            }
+          </dl>
+        } @else {
+          <p>Không có bản ghi.</p>
+        }
+      </section>
+    }
+  }
+</section>

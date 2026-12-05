@@ -40,41 +40,56 @@
             }
           </header>
           @if (section.items.length) {
-            <ul class="item-list">
-              @for (ticket of section.items; track ticket.id) {
-                <li class="item" [class.is-overdue]="isOverdue(ticket)">
-                  <div class="item-body">
-                    <p class="item-title">
-                      <span class="code">{{ ticket.ticketCode || 'Phiếu bảo trì' }}</span>
-                      <span [class]="'badge tone-' + priorityTone(ticket.priority)">Ưu tiên {{ priorityLabel(ticket.priority) }}</span>
-                      @if (isOverdue(ticket)) {
-                        <span class="badge tone-danger">Quá hạn</span>
-                      }
-                    </p>
-                    @if (ticket.description) {
-                      <p class="item-desc">{{ ticket.description }}</p>
-                    }
-                    <p class="item-meta">
-                      <span>Cột: {{ ticket.tower?.towerCode || 'Chưa xác định' }}</span>
-                      @if (ticket.dueDate) {
-                        <span>Hạn hoàn thành: <strong>{{ ticket.dueDate | date: 'dd/MM/yyyy HH:mm' }}</strong></span>
-                      } @else {
-                        <span>Chưa đặt hạn</span>
-                      }
-                      @if (ticket.startedAt) {
-                        <span>Bắt đầu: {{ ticket.startedAt | date: 'dd/MM/yyyy HH:mm' }}</span>
-                      }
-                    </p>
-                  </div>
-                  <a
-                    class="action-link"
-                    [class.secondary]="section.key === 'PendingVerification'"
-                    [routerLink]="['/maintenance', ticket.id]"
-                    [attr.aria-label]="section.action + ' ' + (ticket.ticketCode || '')"
-                  >{{ section.action }}</a>
-                </li>
-              }
-            </ul>
+            <div class="table-scroll">
+              <table class="app-data-table">
+                <caption class="sr-only">{{ section.title }}</caption>
+                <thead>
+                  <tr>
+                    <th>Mã phiếu</th>
+                    <th>Mô tả</th>
+                    <th>Cột điện</th>
+                    <th>Hạn hoàn thành</th>
+                    <th>Ưu tiên</th>
+                    <th class="col-center">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (ticket of section.items; track ticket.id) {
+                    <tr class="item" [class.is-overdue]="isOverdue(ticket)">
+                      <td class="table-code code">{{ ticket.ticketCode || 'Phiếu bảo trì' }}</td>
+                      <td>
+                        <div class="table-title">{{ ticket.description || '—' }}</div>
+                        @if (ticket.startedAt) {
+                          <div class="table-sub">Bắt đầu: {{ ticket.startedAt | date: 'dd/MM/yyyy HH:mm' }}</div>
+                        }
+                      </td>
+                      <td>{{ ticket.tower?.towerCode || 'Chưa xác định' }}</td>
+                      <td class="tabular-nums">
+                        @if (ticket.dueDate) {
+                          <strong>{{ ticket.dueDate | date: 'dd/MM/yyyy HH:mm' }}</strong>
+                        } @else {
+                          <span>Chưa đặt hạn</span>
+                        }
+                      </td>
+                      <td>
+                        <span [class]="'status-text tone-' + priorityTone(ticket.priority)">Ưu tiên {{ priorityLabel(ticket.priority) }}</span>
+                        @if (isOverdue(ticket)) {
+                          <span class="inline-note tone-danger">Quá hạn</span>
+                        }
+                      </td>
+                      <td class="col-center">
+                        <a
+                          class="app-btn-action action-link"
+                          [class.secondary]="section.key === 'PendingVerification'"
+                          [routerLink]="['/maintenance', ticket.id]"
+                          [attr.aria-label]="section.action + ' ' + (ticket.ticketCode || '')"
+                        >{{ section.action }}</a>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
           } @else {
             <p class="panel-empty">{{ section.empty }}</p>
           }
@@ -92,28 +107,43 @@
       } @else if (drones.error() && !drones.value()) {
         <app-data-state kind="error" [message]="drones.error() || ''" (retry)="drones.refresh()" />
       } @else if (attentionPreview().length) {
-        <ul class="item-list">
-          @for (item of attentionPreview(); track item.drone.id) {
-            <li class="item">
-              <div class="item-body">
-                <p class="item-title">
-                  <span class="code">{{ item.drone.code }}</span>
-                  <span>{{ item.drone.name }}</span>
-                  <span [class]="'badge tone-' + attentionTone(item)">{{ attentionLabel(item) }}</span>
-                </p>
-                <p class="item-meta">
-                  <span>Khu vực: {{ item.drone.assignedRegionName || 'Chưa phân vùng' }}</span>
-                  @if (item.drone.lastTechnicalInspection?.completedAt; as checkedAt) {
-                    <span>Kiểm tra gần nhất: {{ checkedAt | date: 'dd/MM/yyyy' }}</span>
-                  } @else {
-                    <span>Chưa có lần kiểm tra kỹ thuật nào</span>
-                  }
-                </p>
-              </div>
-              <a class="action-link secondary" routerLink="/drones" [attr.aria-label]="'Kiểm tra UAV ' + item.drone.code">Kiểm tra</a>
-            </li>
-          }
-        </ul>
+        <div class="table-scroll">
+          <table class="app-data-table">
+            <caption class="sr-only">UAV cần kiểm tra</caption>
+            <thead>
+              <tr>
+                <th>Mã UAV</th>
+                <th>Tên UAV</th>
+                <th>Khu vực</th>
+                <th>Kiểm tra gần nhất</th>
+                <th>Trạng thái</th>
+                <th class="col-center">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (item of attentionPreview(); track item.drone.id) {
+                <tr class="item">
+                  <td class="table-code code">{{ item.drone.code }}</td>
+                  <td class="table-title">{{ item.drone.name }}</td>
+                  <td>{{ item.drone.assignedRegionName || 'Chưa phân vùng' }}</td>
+                  <td class="tabular-nums">
+                    @if (item.drone.lastTechnicalInspection?.completedAt; as checkedAt) {
+                      {{ checkedAt | date: 'dd/MM/yyyy' }}
+                    } @else {
+                      <span>Chưa có lần kiểm tra</span>
+                    }
+                  </td>
+                  <td>
+                    <span [class]="'status-text tone-' + attentionTone(item)">{{ attentionLabel(item) }}</span>
+                  </td>
+                  <td class="col-center">
+                    <a class="app-btn-action action-link secondary" routerLink="/drones" [attr.aria-label]="'Kiểm tra UAV ' + item.drone.code">Kiểm tra</a>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
         @if (attention().length > attentionPreview().length) {
           <p class="panel-empty">Còn {{ attention().length - attentionPreview().length }} UAV khác cần kiểm tra.</p>
         }

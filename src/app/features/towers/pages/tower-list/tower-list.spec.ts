@@ -17,8 +17,6 @@ const page = (items: readonly TowerSummary[]): TowerPage => ({ items, pagination
 interface TowerListHarness {
   save(request: unknown): void;
   openEdit(tower: TowerSummary): void;
-  askDelete(tower: TowerSummary): void;
-  confirmDelete(): void;
   goToPage(page: number): void;
   formError(): string;
   formOpen(): boolean;
@@ -26,7 +24,7 @@ interface TowerListHarness {
 
 describe('TowerList', () => {
   let fixture: ComponentFixture<TowerList>;
-  let api: { list: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn>; import: ReturnType<typeof vi.fn> };
+  let api: { list: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn>; import: ReturnType<typeof vi.fn> };
   let toast: { success: ReturnType<typeof vi.fn>; error: ReturnType<typeof vi.fn>; info: ReturnType<typeof vi.fn> };
   const role = signal('Manager');
 
@@ -57,7 +55,6 @@ describe('TowerList', () => {
       list: vi.fn().mockReturnValue(of(page([tower]))),
       create: vi.fn().mockReturnValue(of(tower)),
       update: vi.fn().mockReturnValue(of(tower)),
-      delete: vi.fn().mockReturnValue(of(undefined)),
       import: vi.fn().mockReturnValue(of({ importedCount: 3, skippedCount: 1 })),
     };
   });
@@ -119,13 +116,11 @@ describe('TowerList', () => {
     expect(component.formOpen()).toBe(true);
   });
 
-  it('deletes after confirmation', () => {
+  it('does not render legacy hard-delete tower dialog', () => {
     setup();
-    const component = fixture.componentInstance as unknown as TowerListHarness;
-    component.askDelete(tower);
-    component.confirmDelete();
-    expect(api.delete).toHaveBeenCalledWith('t1');
-    expect(toast.success).toHaveBeenCalledWith('Đã xóa cột điện thành công.');
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('app-tower-confirm-dialog')).toBeNull();
+    expect(host.textContent).not.toContain('Xóa cột điện');
   });
 
   it('keeps the tower form open on a backdrop click and still closes with its button', () => {

@@ -155,4 +155,33 @@ describe('authInterceptor', () => {
     expect(capturedStatus).toBe(401);
     expect(navigateSpy).not.toHaveBeenCalled();
   });
+
+  it('does not refresh token or log out when /users/change-password returns 401 with rejection message', () => {
+    const auth = TestBed.inject(Auth);
+    const logoutSpy = vi.spyOn(auth, 'logout');
+    let capturedStatus = 0;
+
+    client
+      .post(`${environment.apiBaseUrl}/users/change-password`, {
+        oldPassword: 'wrong',
+        currentPassword: 'wrong',
+        newPassword: 'NewPass@123!',
+      })
+      .subscribe({
+        error: (err: HttpErrorResponse) => {
+          capturedStatus = err.status;
+        },
+      });
+
+    const req = http.expectOne(`${environment.apiBaseUrl}/users/change-password`);
+    req.flush(
+      { message: 'Invalid current password' },
+      { status: 401, statusText: 'Unauthorized' },
+    );
+
+    http.expectNone(`${environment.apiBaseUrl}/auth/refresh-token`);
+    expect(logoutSpy).not.toHaveBeenCalled();
+    expect(capturedStatus).toBe(401);
+    expect(auth.isAuthenticated()).toBe(true);
+  });
 });

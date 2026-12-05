@@ -8,6 +8,7 @@ import { ToastService } from '../../../../core/toast/toast.service';
 import { Mission } from '../../../../models/missions.models';
 import { InspectionFilters as Filters } from '../../../../models/monitor.models';
 import { describeHttpError } from '../../../../shared/errors/business-error-messages';
+import { DateInput } from '../../../../shared/components/date-input/date-input';
 import { parseVietnameseDateToIso } from '../../../../shared/utils/date-utils';
 import { MissionsApi } from '../../../missions/data-access/missions-api';
 import { GUID_PATTERN } from '../../data-access/monitor-api';
@@ -48,7 +49,7 @@ export const resolveMissionInput = (text: string, options: readonly MissionOptio
 
 @Component({
   selector: 'app-inspection-filters',
-  imports: [ReactiveFormsModule],
+  imports: [ReactiveFormsModule, DateInput],
   templateUrl: './inspection-filters.html',
   styleUrl: './inspection-filters.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

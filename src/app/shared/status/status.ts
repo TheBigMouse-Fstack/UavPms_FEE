@@ -9,6 +9,7 @@ export const statusTone = (status: string): StatusTone => {
       'AVAILABLE',
       'ACCEPTED',
       'COMPLETED',
+      'FINISHED',
       'CONSUMED',
       'FEASIBLE',
       'PASS',
@@ -86,7 +87,8 @@ const VIETNAMESE_STATUS_MAP: Readonly<Record<string, string>> = {
   NOTREADY: 'Chưa sẵn sàng',
   NOT_READY: 'Chưa sẵn sàng',
   INCOMPLETE: 'Chưa sẵn sàng',
-  COMPLETED: 'Đã tạo nhiệm vụ',
+  COMPLETED: 'Hoàn thành',
+  FINISHED: 'Hoàn thành',
   CONSUMED: 'Đã tạo nhiệm vụ',
   CANCELLED: 'Đã hủy',
   CANCELED: 'Đã hủy',
@@ -194,7 +196,7 @@ export const statusColorClass = (status: string): string => {
       'ACTIVE',
     ].includes(compact)
   ) {
-    return 'text-emerald-600 font-medium';
+    return 'text-[#15803d] font-semibold';
   }
 
   if (
@@ -259,7 +261,11 @@ export const statusColorClass = (status: string): string => {
     return 'text-sky-600 font-medium';
   }
 
-  if (['COMPLETED', 'CONSUMED', 'UNKNOWN'].includes(compact)) {
+  if (['COMPLETED', 'FINISHED'].includes(compact)) {
+    return 'text-[#15803d] font-semibold';
+  }
+
+  if (['CONSUMED', 'UNKNOWN'].includes(compact)) {
     return 'text-slate-600 font-medium';
   }
 

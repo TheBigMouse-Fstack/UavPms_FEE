@@ -105,53 +105,59 @@
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-/* Unified Restrained Status Pills, Badges & Tones */
+/* Unified Semantic Status Typography (No AI-Pill Borders or Box Backgrounds) */
 .status-pill,
 .badge,
 .app-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 11.5px;
+  gap: 4px;
+  padding: 0;
+  border: none !important;
+  border-radius: 0;
+  background: transparent !important;
+  color: #475569;
+  font-family: inherit;
+  font-size: 12.5px;
   font-weight: 600;
   line-height: 1.4;
-  border: 1px solid #cbd5e1;
-  background: #f8fafc;
-  color: #334155;
   white-space: nowrap;
 
   &.tone-good,
   &.tone-success,
   &.badge-success {
-    background: #f0fdf4 !important;
-    border-color: #bbf7d0 !important;
+    background: transparent !important;
+    border-color: transparent !important;
     color: #15803d !important;
   }
 
   &.tone-warn,
   &.tone-warning,
   &.badge-warning {
-    background: #fffbeb !important;
-    border-color: #fde68a !important;
+    background: transparent !important;
+    border-color: transparent !important;
     color: #b45309 !important;
   }
 
   &.tone-danger,
   &.tone-critical,
   &.badge-danger {
-    background: #fef2f2 !important;
-    border-color: #fecaca !important;
+    background: transparent !important;
+    border-color: transparent !important;
     color: #b91c1c !important;
   }
 
   &.tone-info,
-  &.tone-neutral,
   &.badge-info {
-    background: #f0f9ff !important;
-    border-color: #bae6fd !important;
-    color: #0284c7 !important;
+    background: transparent !important;
+    border-color: transparent !important;
+    color: #1d4ed8 !important;
+  }
+
+  &.tone-neutral {
+    background: transparent !important;
+    border-color: transparent !important;
+    color: #475569 !important;
   }
 }
 

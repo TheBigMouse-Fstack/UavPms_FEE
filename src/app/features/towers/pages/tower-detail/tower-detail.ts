@@ -12,6 +12,7 @@ import { AnomalyValidationStatus, RegionLookup, TowerAnomaly, TowerHistory, Towe
 import { AnomalyHistoryService } from '../../../analyst-review/data-access/anomaly-history.service';
 import { ConfirmDialog } from '../../../../shared/components/confirm-dialog/confirm-dialog';
 import { DataState } from '../../../../shared/components/data-state/data-state';
+import { DateInput } from '../../../../shared/components/date-input/date-input';
 import { Pagination } from '../../../../shared/components/pagination/pagination';
 import { priorityColorClass, statusColorClass } from '../../../../shared/status/status';
 import { TowerFormDialog } from '../../components/tower-form-dialog/tower-form-dialog';
@@ -25,7 +26,13 @@ import {
   ticketPriorityLabel,
   ticketStatusLabel,
 } from '../../data-access/tower-labels';
-import { apiErrorMessage, apiErrorStatus, TowersApi } from '../../data-access/towers-api';
+import {
+  apiErrorMessage,
+  apiErrorStatus,
+  resolveTowerAnomalySeverity,
+  TowerAnomalyWithSeverity,
+  TowersApi,
+} from '../../data-access/towers-api';
 
 export type TowerHistoryTab = 'anomalies' | 'maintenance';
 
@@ -36,7 +43,7 @@ interface HistoryRequest {
 
 @Component({
   selector: 'app-tower-detail',
-  imports: [FeedbackToast, DatePipe, DecimalPipe, ReactiveFormsModule, RouterLink, DataState, Pagination, TowerFormDialog, ConfirmDialog],
+  imports: [FeedbackToast, DatePipe, DecimalPipe, ReactiveFormsModule, RouterLink, DataState, Pagination, TowerFormDialog, ConfirmDialog, DateInput],
   templateUrl: './tower-detail.html',
   styleUrl: './tower-detail.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -63,6 +70,7 @@ export class TowerDetail {
   protected readonly ticketPriorityLabel = ticketPriorityLabel;
   protected readonly statusColorClass = statusColorClass;
   protected readonly priorityColorClass = priorityColorClass;
+  protected readonly anomalySeverity = resolveTowerAnomalySeverity;
   protected readonly canManage = computed(() => canManageInfrastructure(this.auth.user()?.role));
   protected readonly canReview = computed(() => canReviewAnomalies(this.auth.user()?.role));
   protected readonly canOpenTicket = computed(() => canOpenMaintenance(this.auth.user()?.role));
@@ -146,7 +154,7 @@ export class TowerDetail {
 
     for (const it of matchingReviewed) {
       if (!map.has(it.id)) {
-        map.set(it.id, {
+        const reviewedAnomaly: TowerAnomalyWithSeverity = {
           id: it.id,
           mediaId: '',
           missionId: it.missionCode ?? '',
@@ -157,7 +165,10 @@ export class TowerDetail {
           imageUrl: it.mediaUrl,
           detectedAt: it.createdAt,
           validatedAt: it.validationStatus !== 'Pending' && it.validationStatus !== 'InReview' ? it.createdAt : undefined,
-        });
+          ...(it.severity !== null && it.severity !== undefined ? { severity: it.severity } : {}),
+          ...(it.isEmergency ? { isEmergency: true } : {}),
+        };
+        map.set(it.id, reviewedAnomaly);
       }
     }
 
@@ -289,10 +300,7 @@ export class TowerDetail {
     this.anomalyPage.set(1);
   }
 
-  protected onFromDateEvent(event: Event): void {
-    const target = event.target as HTMLInputElement | null;
-    // <input type="date"> trả về yyyy-MM-dd hoặc chuỗi rỗng khi người dùng xóa ngày.
-    const value = target?.value ?? '';
+  protected onFromDateChange(value: string): void {
     this.fromDateInput.set(value);
     const iso = parseVietnameseDateToIso(value);
     if (!value || iso) {
@@ -301,10 +309,7 @@ export class TowerDetail {
     }
   }
 
-  protected onToDateEvent(event: Event): void {
-    const target = event.target as HTMLInputElement | null;
-    // <input type="date"> trả về yyyy-MM-dd hoặc chuỗi rỗng khi người dùng xóa ngày.
-    const value = target?.value ?? '';
+  protected onToDateChange(value: string): void {
     this.toDateInput.set(value);
     const iso = parseVietnameseDateToIso(value);
     if (!value || iso) {

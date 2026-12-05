@@ -1,5 +1,12 @@
-<form class="mt-form" [formGroup]="form" aria-labelledby="assign-title" (ngSubmit)="$event.preventDefault()">
-  <h3 id="assign-title" class="mt-form-title">{{ isReassign() ? 'Kỹ thuật viên & hạn xử lý' : 'Giao kỹ thuật viên' }}</h3>
+<form
+  class="mt-form"
+  [formGroup]="form"
+  aria-labelledby="assign-title"
+  (ngSubmit)="$event.preventDefault()"
+>
+  <h3 id="assign-title" class="mt-form-title">
+    {{ isReassign() ? 'Kỹ thuật viên & hạn xử lý' : 'Giao kỹ thuật viên' }}
+  </h3>
 
   @if (error() && !pendingChange()) {
     <p class="mt-form-error" role="alert">{{ error() }}</p>
@@ -21,31 +28,45 @@
       (change)="onTechnicianChange()"
       [attr.aria-busy]="loadingTechnicians()"
       [attr.aria-invalid]="form.controls.technicianId.invalid && form.controls.technicianId.touched"
-      [attr.aria-describedby]="form.controls.technicianId.invalid && form.controls.technicianId.touched ? 'assign-technician-error' : null"
+      [attr.aria-describedby]="
+        form.controls.technicianId.invalid && form.controls.technicianId.touched
+          ? 'assign-technician-error'
+          : null
+      "
     >
-      <option value="">{{ loadingTechnicians() ? 'Đang tải...' : '— Chọn kỹ thuật viên —' }}</option>
-      @for (technician of technicians(); track technician.id) {
+      <option value="">
+        {{ loadingTechnicians() ? 'Đang tải...' : '— Chọn kỹ thuật viên —' }}
+      </option>
+      @for (technician of filteredTechnicians(); track technician.id) {
         <option [value]="technician.id">{{ technicianLabel(technician) }}</option>
       }
     </select>
     @if (form.controls.technicianId.invalid && form.controls.technicianId.touched) {
       <span id="assign-technician-error" class="mt-field-error">Vui lòng chọn kỹ thuật viên.</span>
     }
-    @if (!loadingTechnicians() && !loadError() && !technicians().length) {
-      <span class="mt-field-hint">Chưa có kỹ thuật viên đang hoạt động.</span>
+    @if (!loadingTechnicians() && !loadError() && !filteredTechnicians().length) {
+      <span class="mt-field-hint">
+        @if (isRegionFilterActive()) {
+          Không có kỹ thuật viên nào thuộc khu vực quản lý của cột này.
+        } @else {
+          Chưa có kỹ thuật viên đang hoạt động.
+        }
+      </span>
     }
   </div>
 
   <div class="mt-field">
     <label for="assign-due-date">Hạn xử lý</label>
-    <input
-      id="assign-due-date"
-      type="date"
+    <app-date-input
+      inputId="assign-due-date"
       [min]="minDate"
       formControlName="dueDate"
-      (change)="onDueDateChange()"
-      aria-describedby="assign-due-hint"
-      [attr.aria-invalid]="form.controls.dueDate.invalid && (form.controls.dueDate.touched || form.controls.dueDate.dirty)"
+      (valueChange)="onDueDateChange()"
+      ariaDescribedBy="assign-due-hint"
+      [ariaInvalid]="
+        form.controls.dueDate.invalid &&
+        (form.controls.dueDate.touched || form.controls.dueDate.dirty)
+      "
     />
     <span id="assign-due-hint" class="mt-field-hint">
       @if (ticket().dueDate) {
@@ -54,13 +75,15 @@
         Không bắt buộc. Chọn ngày từ lịch.
       }
     </span>
-    @if (form.controls.dueDate.hasError('invalidDate') && (form.controls.dueDate.touched || form.controls.dueDate.dirty)) {
+    @if (
+      form.controls.dueDate.hasError('invalidDate') &&
+      (form.controls.dueDate.touched || form.controls.dueDate.dirty)
+    ) {
       <span class="mt-field-error" role="alert">Ngày không hợp lệ.</span>
     } @else if (form.controls.dueDate.hasError('past')) {
       <span class="mt-field-error" role="alert">Hạn xử lý không được ở trong quá khứ.</span>
     }
   </div>
-
 </form>
 
 @if (pendingChange(); as change) {

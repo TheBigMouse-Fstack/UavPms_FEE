@@ -68,16 +68,6 @@
       </select>
     </label>
 
-    <label class="filter-field" for="report-status">
-      <span class="filter-label">Trạng thái</span>
-      <select id="report-status" [value]="selectedStatus()" (change)="onStatusEvent($event)">
-        <option value="all">Tất cả trạng thái</option>
-        <option value="approved">Đã duyệt</option>
-        <option value="pending">Chờ duyệt</option>
-        <option value="draft">Bản nháp</option>
-      </select>
-    </label>
-
     <div class="filter-actions">
       <button
         type="button"
@@ -102,11 +92,10 @@
     <div class="app-table-scroll app-table-stage">
       <table class="app-data-table">
         <colgroup>
-          <col style="width: 38%" />
+          <col style="width: 44%" />
           <col style="width: 22%" />
           <col style="width: 16%" />
-          <col style="width: 14%" />
-          <col style="width: 10%" />
+          <col style="width: 18%" />
         </colgroup>
         <thead>
           <tr>
@@ -114,7 +103,6 @@
             <th>Khu vực</th>
             <th>Ngày lập</th>
             <th>Người lập</th>
-            <th class="col-center">Trạng thái</th>
           </tr>
         </thead>
         <tbody [class.is-fetching]="fetching() && !initialLoading()">
@@ -125,12 +113,11 @@
                 <td><span class="app-skeleton-bar w-28"></span></td>
                 <td><span class="app-skeleton-bar w-24"></span></td>
                 <td><span class="app-skeleton-bar w-20"></span></td>
-                <td class="col-center"><span class="app-skeleton-bar w-16"></span></td>
               </tr>
             }
           } @else if (!reports().length) {
             <tr>
-              <td colspan="5" class="app-empty-cell">
+              <td colspan="4" class="app-empty-cell">
                 Không tìm thấy báo cáo nào phù hợp điều kiện lọc.
               </td>
             </tr>
@@ -164,11 +151,6 @@
                 <td>
                   <span class="cell-secondary cell-truncate" [title]="item.creator?.fullName || ''">
                     {{ item.creator?.fullName || '—' }}
-                  </span>
-                </td>
-                <td class="col-center">
-                  <span [class]="reportStatusColorClass(item.status)" [title]="item.statusName">
-                    {{ item.statusName }}
                   </span>
                 </td>
               </tr>
@@ -237,7 +219,7 @@
         <header class="report-modal-header">
           <div>
             <h3 id="create-report-title">Lập báo cáo mới</h3>
-            <p class="report-modal-subtitle">Nhập thông tin thiết lập báo cáo phân tích khuyết tật và vận hành</p>
+            <p class="report-modal-subtitle">Chọn loại báo cáo và phạm vi dữ liệu cần tổng hợp</p>
           </div>
           <button type="button" class="app-btn-action" aria-label="Đóng" (click)="closeCreateModal()" [disabled]="isSubmitting()">
             Đóng
@@ -245,6 +227,40 @@
         </header>
 
         <form class="report-modal-body" [formGroup]="createForm" (ngSubmit)="createReport()">
+          <div class="report-field">
+            <label for="new-type">Loại báo cáo</label>
+            <select id="new-type" [value]="createType()" (change)="onCreateTypeChange($event)">
+              <option value="defect">Báo cáo theo lỗi khuyết tật</option>
+              <option value="mission">Báo cáo theo nhiệm vụ</option>
+            </select>
+          </div>
+          @if (createType() === 'mission') {
+            <div class="report-field">
+              <label for="new-mission-search">Tìm nhiệm vụ</label>
+              <input id="new-mission-search" type="search" [value]="missionSearch()" (input)="onMissionSearch($event)" placeholder="Mã hoặc tên nhiệm vụ" />
+            </div>
+            <div class="report-field">
+              <label for="new-mission">Nhiệm vụ <span class="text-rose-600">*</span></label>
+              <select id="new-mission" formControlName="missionId" (change)="onMissionChange($event)">
+                <option value="">Chọn nhiệm vụ</option>
+                @for (mission of missionOptions(); track mission.id) {
+                  <option [value]="mission.id">{{ mission.missionCode }} — {{ mission.title }}</option>
+                }
+              </select>
+              @if (missionOptionsLoading()) { <small>Đang tải nhiệm vụ...</small> }
+              @if (missionOptionsError()) {
+                <small role="alert" class="text-rose-600">{{ missionOptionsError() }}</small>
+                <button type="button" class="app-btn-action" (click)="loadMissionOptions(1)">Thử lại</button>
+              }
+              @if (missionOptionsPage() < missionOptionsTotalPages()) {
+                <button type="button" class="app-btn-action" (click)="loadMissionOptions(missionOptionsPage() + 1)">Trang nhiệm vụ tiếp</button>
+              }
+              @if (selectedMission() && (!missionStartDate() || !missionEndDate())) {
+                <small role="alert" class="text-rose-600">Nhiệm vụ thiếu thời gian từ máy chủ.</small>
+              }
+            </div>
+          }
+          @if (createType() === 'defect') {
           <div class="report-field">
             <label for="new-title">Tiêu đề báo cáo <span class="text-rose-600">*</span></label>
             <input
@@ -257,19 +273,21 @@
               <small class="text-rose-600" role="alert">Tiêu đề bắt buộc, tối đa 255 ký tự.</small>
             }
           </div>
+          }
 
           <div class="report-grid-2">
             <div class="report-field">
               <label for="new-date-from">Từ ngày</label>
-              <input id="new-date-from" type="date" formControlName="dateFrom" />
+              <app-date-input inputId="new-date-from" formControlName="dateFrom" [min]="createType() === 'mission' ? missionStartDate() : ''" [max]="createType() === 'mission' ? missionEndDate() : ''" />
             </div>
 
             <div class="report-field">
               <label for="new-date-to">Đến ngày</label>
-              <input id="new-date-to" type="date" formControlName="dateTo" />
+              <app-date-input inputId="new-date-to" formControlName="dateTo" [min]="createType() === 'mission' ? missionStartDate() : ''" [max]="createType() === 'mission' ? missionEndDate() : ''" />
             </div>
           </div>
 
+          @if (createType() === 'defect') {
           <div class="report-field">
             <label for="new-region">Khu vực</label>
             <select id="new-region" formControlName="regionId">
@@ -279,6 +297,7 @@
               }
             </select>
           </div>
+          }
 
           <div class="report-field">
             <label for="new-desc">Ghi chú / Mô tả</label>

@@ -141,11 +141,34 @@ describe('MaintenanceDetail', () => {
     expect(api.updateStatus).toHaveBeenCalledWith('t1', 'PendingVerification');
   });
 
-  it('keeps a technician who is not assigned to the ticket read-only', async () => {
+  it('denies access to a technician who is not assigned to the ticket (both 200 and 403)', async () => {
     await setup('Technician', ticket({ technicianId: 'someone-else', status: 'InProgress' }));
-    expect(text()).toContain('Phiếu này không được giao cho bạn');
+    expect(text()).toContain('Từ chối quyền truy cập: Phiếu bảo trì này đã được phân công cho kỹ thuật viên khác');
+    expect(element().querySelector('a[href="/maintenance"]')).not.toBeNull();
     expect(button('Gửi nghiệm thu')).toBeUndefined();
     expect(element().querySelector('app-proof-upload')).toBeNull();
+    expect(element().querySelector('#md-info-title')).toBeNull();
+  });
+
+  it('denies access with the reassigned message when BE returns 403 to a technician', async () => {
+    api.get.mockReturnValue(throwError(() => ({ status: 403, error: { message: 'Technician is not assigned to this ticket' } })));
+    TestBed.configureTestingModule({
+      imports: [MaintenanceDetail],
+      providers: [
+        provideRouter([]),
+        provideNzIcons([ArrowLeftOutline]),
+        { provide: MaintenanceApi, useValue: api },
+        { provide: Auth, useValue: { user: () => ({ id: 'u1', role: 'Technician' }) } },
+        { provide: NotificationsRealtime, useValue: realtime },
+      ],
+    });
+    fixture = TestBed.createComponent(MaintenanceDetail);
+    fixture.componentRef.setInput('id', 't1');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(text()).toContain('Từ chối quyền truy cập: Phiếu bảo trì này đã được phân công cho kỹ thuật viên khác');
+    expect(element().querySelector('a[href="/maintenance"]')).not.toBeNull();
   });
 
   it('lets a manager close a ticket awaiting verification', async () => {

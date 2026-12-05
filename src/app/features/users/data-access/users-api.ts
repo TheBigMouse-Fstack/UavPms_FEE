@@ -3,9 +3,9 @@ import { inject, Injectable } from '@angular/core';
 import { EMPTY, expand, map, Observable, reduce } from 'rxjs';
 import { environment } from '../../../../environments/environment';
 import { unwrapApiData } from '../../../models/api.models';
-import { CreateUserRequest, TrustedDevice, UserGeographicScopes, UserRecord, UserStatus } from '../../../models/users.models';
+import { CreateUserRequest, CreatedUserResponse, TrustedDevice, UserGeographicScopes, UserRecord, UserStatus } from '../../../models/users.models';
 import { UserRole } from '../../../models/auth.models';
-import { asRecord, readArray, readBoolean, readOptionalString, readString } from '../../../shared/utils';
+import { asRecord, readArray, readBoolean, readFirstString, readOptionalString, readString } from '../../../shared/utils';
 
 const MAX_PAGE_SIZE = 100;
 
@@ -31,19 +31,38 @@ function normalizeScopes(value: unknown, userId: string): UserGeographicScopes {
 function normalizeRole(rawRole?: string): UserRole | 'Unknown' {
   const trimmed = rawRole?.trim();
   if (!trimmed) return 'Unknown';
-  if (trimmed === 'SystemAdmin') return 'Admin';
-  if (trimmed === 'Viewer') return 'Inspector';
-  return trimmed as UserRole;
+  switch (trimmed.replace(/[\s_-]/g, '').toLowerCase()) {
+    case 'systemadmin':
+    case 'admin':
+    case 'administrator':
+      return 'SystemAdmin';
+    case 'manager':
+    case 'supervisor':
+      return 'Manager';
+    case 'inspector':
+    case 'pilot':
+    case 'viewer':
+      return 'Inspector';
+    case 'analyst':
+      return 'Analyst';
+    case 'technician':
+    case 'maintenancetechnician':
+      return 'Technician';
+    default:
+      return trimmed as UserRole;
+  }
 }
 
 function mapBackendUser(raw: unknown): UserRecord {
   const item = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  let role: UserRole | 'Unknown' = 'Unknown';
+  let roles: (UserRole | 'Unknown')[] = [];
   if (Array.isArray(item['roles']) && item['roles'].length > 0) {
-    role = normalizeRole(String(item['roles'][0]));
+    roles = Array.from(new Set(item['roles'].map((entry) => normalizeRole(String(entry)))));
   } else if (item['role']) {
-    role = normalizeRole(String(item['role']));
+    const single = normalizeRole(String(item['role']));
+    roles = single === 'Unknown' ? [] : [single];
   }
+  const role: UserRole | 'Unknown' = roles[0] ?? 'Unknown';
 
   const rawStatus = item['status'] !== undefined && item['status'] !== null ? String(item['status']).trim() : '';
 
@@ -54,6 +73,7 @@ function mapBackendUser(raw: unknown): UserRecord {
     email: String(item['email'] ?? ''),
     phone: String(item['phone'] ?? ''),
     role,
+    roles,
     status: (rawStatus || 'Unknown') as UserStatus,
     createdAt: item['createdAt'] ? String(item['createdAt']) : undefined,
   };
@@ -95,16 +115,14 @@ export class UsersApi {
     const page = (number: number) =>
       this.http.get<unknown>(this.url, { params: { page: number, pageSize: MAX_PAGE_SIZE } }).pipe(
         map((value) => {
+          const root = asRecord(value);
           const data = unwrapApiData<Record<string, unknown>>(value);
           const list = Array.isArray(data)
             ? data
             : Array.isArray(data?.['items'])
               ? (data['items'] as unknown[])
               : [];
-          const pagination =
-            data?.['pagination'] && typeof data['pagination'] === 'object'
-              ? (data['pagination'] as Record<string, unknown>)
-              : {};
+          const pagination = asRecord(data?.['pagination']) ?? asRecord(root?.['pagination']) ?? {};
           const totalPages = Number(pagination['totalPages'] ?? 1) || 1;
           return { page: number, totalPages, items: list.map(mapBackendUser) };
         }),
@@ -149,12 +167,13 @@ export class UsersApi {
     );
   }
 
-  create(request: CreateUserRequest): Observable<UserRecord> {
+  create(request: CreateUserRequest): Observable<CreatedUserResponse> {
     const roleValue = request.role === 'Admin' ? 'SystemAdmin' : request.role;
+    const email = request.email.trim().toLowerCase();
     const password = request.password || 'Pms@2026!';
     const payload = {
       fullName: request.fullName,
-      email: request.email,
+      email,
       phone: request.phone || '',
       password,
       role: roleValue,
@@ -167,9 +186,20 @@ export class UsersApi {
     };
     return this.http.post<unknown>(this.url, payload).pipe(
       map((value) => {
-        const data = unwrapApiData<Record<string, unknown>>(value);
-        const user = data && typeof data === 'object' && 'user' in data ? data['user'] : data;
-        return mapBackendUser(user);
+        const root = asRecord(value);
+        const data = asRecord(unwrapApiData<unknown>(value));
+        const userSource = data && 'user' in data ? data['user'] : (data ?? value);
+        const user = mapBackendUser(userSource);
+        // Nếu Backend tự sinh mật khẩu tạm thời khác với giá trị client gửi lên, ưu tiên hiển thị mật khẩu từ Backend.
+        const temporaryPassword =
+          readFirstString(data, ['temporaryPassword', 'tempPassword', 'generatedPassword']) ||
+          readFirstString(root, ['temporaryPassword', 'tempPassword', 'generatedPassword']);
+        const username = readFirstString(data, ['username', 'email']) || user.email;
+        return {
+          user,
+          ...(username ? { username } : {}),
+          ...(temporaryPassword ? { temporaryPassword } : {}),
+        };
       }),
     );
   }

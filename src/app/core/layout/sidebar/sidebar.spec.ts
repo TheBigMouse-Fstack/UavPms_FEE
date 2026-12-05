@@ -32,26 +32,26 @@ describe('Sidebar', () => {
     return { fixture, links };
   };
 
-  it('gives inspectors a short field menu', () => {
+  it('gives inspectors field missions, ai-review, maintenance, GIS and towers', () => {
     const { links } = setup('Inspector');
-    expect(links().map((l) => l.href)).toEqual(['/dashboard', '/missions', '/gis', '/towers']);
+    expect(links().map((l) => l.href)).toEqual(['/dashboard', '/missions', '/ai-review', '/maintenance', '/gis', '/towers']);
     expect(links().find((l) => l.href === '/missions')?.label).toBe('Nhiệm vụ của tôi');
     expect(links().find((l) => l.href === '/inspections')).toBeUndefined();
   });
 
-  it('gives analysts the unified ai-review link without alert badges', () => {
+  it('gives analysts ai-review and maintenance links without alert badges', () => {
     const { fixture, links } = setup('Analyst');
     expect(links().map((l) => l.href)).toEqual([
-      '/dashboard', '/ai-review', '/missions', '/gis', '/towers',
+      '/dashboard', '/ai-review', '/maintenance', '/missions', '/gis', '/towers',
     ]);
     expect((fixture.nativeElement as HTMLElement).querySelector('.app-nav-badge-danger')).toBeNull();
   });
 
-  it('gives technicians maintenance, drones, pre-mission and GIS', () => {
+  it('gives technicians maintenance, ai-review, drones, pre-mission and GIS', () => {
     for (const role of ['Technician', 'MaintenanceTechnician']) {
       TestBed.resetTestingModule();
       const { links } = setup(role);
-      expect(links().map((l) => l.href)).toEqual(['/dashboard', '/maintenance', '/drones', '/pre-mission', '/missions', '/gis', '/towers']);
+      expect(links().map((l) => l.href)).toEqual(['/dashboard', '/maintenance', '/ai-review', '/drones', '/pre-mission', '/missions', '/gis', '/towers']);
       expect(links().find((l) => l.href === '/maintenance')?.label).toBe('Phiếu bảo trì của tôi');
     }
   });
@@ -59,7 +59,7 @@ describe('Sidebar', () => {
   it('keeps the manager menu and drops dead secondary links', () => {
     const { links } = setup('Manager', true);
     const hrefs = links().map((l) => l.href);
-    expect(hrefs).toContain('/admin/users');
+    expect(hrefs).not.toContain('/admin/users');
     expect(hrefs).toContain('/system/audit-logs');
     expect(hrefs).not.toContain('/system');
     expect(hrefs).not.toContain('/ai-analysis/upload');

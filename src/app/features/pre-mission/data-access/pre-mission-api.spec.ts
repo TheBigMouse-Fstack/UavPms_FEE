@@ -82,6 +82,26 @@ describe('PreMissionApi (FE-REQ-101)', () => {
     req.flush(assessmentDto());
   });
 
+  it('normalizes date-only plannedStart and plannedEnd in UTC+7 boundaries on POST /pre-mission-assessments', () => {
+    api
+      .create({
+        regionId: 'r1',
+        plannedStart: '2099-02-15',
+        plannedEnd: '2099-02-16',
+        towerIds: ['t1'],
+        inspectorCount: 1,
+        analystCount: 1,
+        technicianCount: 1,
+        maxDronesLimit: 1,
+      })
+      .subscribe();
+
+    const req = http.expectOne(URL);
+    expect(req.request.body.plannedStart).toBe('2099-02-15T00:00:00.000Z');
+    expect(req.request.body.plannedEnd).toBe('2099-02-16T16:59:59.000Z');
+    req.flush(assessmentDto());
+  });
+
   it('refreshes assessment with POST /{id}/re-evaluate and forwards optional headcount/droneIds payload', () => {
     let status = '';
     api
@@ -104,6 +124,35 @@ describe('PreMissionApi (FE-REQ-101)', () => {
     req.flush(assessmentDto([{ droneId: 'd-ready-1', isEligible: true, operationalStatus: 'Available',
       hasActiveFlightController: true, technicalInspectionId: 'i-ready-1' }]));
     expect(status).toBe('Ready');
+  });
+
+  it('forwards regionId, date window, towerIds and quotas on POST /{id}/re-evaluate', () => {
+    api
+      .reEvaluate(ID, {
+        regionId: 'r2',
+        plannedStart: '2099-03-10',
+        plannedEnd: '2099-03-12',
+        towerIds: ['t2', 't1'],
+        inspectorCount: 2,
+        analystCount: 1,
+        technicianCount: 1,
+        maxDronesLimit: 2,
+      })
+      .subscribe();
+
+    const req = http.expectOne(`${URL}/${ID}/re-evaluate`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({
+      regionId: 'r2',
+      plannedStart: '2099-03-10T00:00:00.000Z',
+      plannedEnd: '2099-03-12T16:59:59.000Z',
+      towerIds: ['t2', 't1'],
+      inspectorCount: 2,
+      analystCount: 1,
+      technicianCount: 1,
+      maxDronesLimit: 2,
+    });
+    req.flush(assessmentDto());
   });
 
   it('propagates 400 INVALID_ROLE_HEADCOUNT, 403, and both 409 drone errors cleanly', () => {

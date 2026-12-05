@@ -90,6 +90,8 @@ export class DetectionReview {
   protected readonly executionLabels = EXECUTION_LOCATION_LABELS;
 
   protected readonly returnUrl = signal('');
+  /** Đánh dấu tọa độ GPS hiện tại được suy ra từ cột điện đã gán (khi ảnh gốc thiếu GPS). */
+  protected readonly coordsFromTower = signal(false);
   private readonly missionQueueIds = signal<readonly string[] | null>(null);
   protected readonly missionTowers = signal<readonly MissionTarget[]>([]);
   protected readonly loadingTowers = signal(false);
@@ -98,6 +100,9 @@ export class DetectionReview {
 
   // Queue controls
   protected readonly queueIds = signal<string[]>([]);
+  protected readonly pendingCount = signal(0);
+  protected readonly reviewedCount = signal(0);
+  protected readonly totalQueueCount = signal(0);
   protected readonly queueIndex = computed(() => {
     const list = this.queueIds();
     const current = this.detectionId();
@@ -195,13 +200,14 @@ export class DetectionReview {
 
   constructor() {
     this.route.paramMap.pipe(takeUntilDestroyed()).subscribe((params) => {
-      const id = (params.get('id') ?? '').trim();
+      const id = (params.get('id') ?? this.route.snapshot.queryParamMap.get('anomalyId') ?? '').trim();
       if (!id || id === '00000000-0000-0000-0000-000000000000') {
         void this.router.navigate(['/ai-review'], { replaceUrl: true });
         return;
       }
       this.detectionId.set(id);
       this.detection.set(null);
+      this.coordsFromTower.set(false);
       this.supersededItems.set([]);
       this.analysisRun.set(null);
       this.towerRequired.set(false);
@@ -250,20 +256,29 @@ export class DetectionReview {
     if (scopedQueue.length > 0) {
       this.missionQueueIds.set(scopedQueue);
       this.queueIds.set(scopedQueue);
+      this.pendingCount.set(scopedQueue.length);
+      this.totalQueueCount.update((prev) => Math.max(prev, scopedQueue.length + this.reviewedCount()));
     } else if (resolvedReturnUrl && (this.missionQueueIds()?.length ?? 0) > 0) {
-      this.queueIds.set([...(this.missionQueueIds() ?? [])]);
+      const remaining = [...(this.missionQueueIds() ?? [])];
+      this.queueIds.set(remaining);
+      this.pendingCount.set(remaining.length);
+      this.totalQueueCount.update((prev) => Math.max(prev, remaining.length + this.reviewedCount()));
     } else {
       this.missionQueueIds.set(null);
-      // Tải hàng đợi pending để lấy danh sách sự cố tiếp theo
+      // Tải hàng đợi pending sắp xếp mới nhất trước (CreatedAt DESC) để đồng bộ bộ đếm và lấy sự cố tiếp theo
       this.api
-        .listPending({ pageIndex: 1, pageSize: 100 })
+        .listPending({ pageIndex: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' })
         .pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe({
           next: (res) => {
             if (this.detectionId() !== currentId) return;
-            this.queueIds.set(
-              res.items.map((it) => it.id).filter((id) => id && id !== '00000000-0000-0000-0000-000000000000'),
-            );
+            const validIds = res.items
+              .map((it) => it.id)
+              .filter((id) => id && id !== '00000000-0000-0000-0000-000000000000');
+            this.queueIds.set(validIds);
+            const serverPending = Math.max(res.totalCount ?? 0, validIds.length);
+            this.pendingCount.set(serverPending);
+            this.totalQueueCount.update((prev) => Math.max(prev, serverPending + this.reviewedCount()));
           },
           error: (err: unknown) => {
             if (this.detectionId() !== currentId) return;
@@ -393,9 +408,80 @@ export class DetectionReview {
   }
 
   protected onTowerAssigned(result: AnomalyTowerAssignment): void {
-    this.detection.update((current) =>
-      current ? { ...current, towerId: result.towerId, towerCode: result.towerCode || current.towerCode } : null,
+    const selectedTower = this.missionTowers().find(
+      (tower) => tower.towerId === result.towerId || (Boolean(result.towerCode) && tower.towerCode === result.towerCode),
     );
+    const resolvedLat =
+      typeof result.latitude === 'number' && Number.isFinite(result.latitude)
+        ? result.latitude
+        : typeof selectedTower?.latitude === 'number' && Number.isFinite(selectedTower.latitude)
+          ? selectedTower.latitude
+          : null;
+    const resolvedLng =
+      typeof result.longitude === 'number' && Number.isFinite(result.longitude)
+        ? result.longitude
+        : typeof selectedTower?.longitude === 'number' && Number.isFinite(selectedTower.longitude)
+          ? selectedTower.longitude
+          : null;
+
+    let needsLookupCoords = false;
+    let appliedTowerFallback = false;
+    this.detection.update((current) => {
+      if (!current) return null;
+      const hasExistingCoords =
+        current.latitude !== null &&
+        current.latitude !== undefined &&
+        current.longitude !== null &&
+        current.longitude !== undefined;
+      if (!hasExistingCoords && resolvedLat !== null && resolvedLng !== null) {
+        appliedTowerFallback = true;
+      } else if (!hasExistingCoords && (resolvedLat === null || resolvedLng === null)) {
+        needsLookupCoords = true;
+      }
+      return {
+        ...current,
+        towerId: result.towerId,
+        towerCode: result.towerCode || current.towerCode,
+        latitude: hasExistingCoords ? current.latitude : (resolvedLat ?? current.latitude),
+        longitude: hasExistingCoords ? current.longitude : (resolvedLng ?? current.longitude),
+      };
+    });
+    if (appliedTowerFallback) {
+      this.coordsFromTower.set(true);
+    }
+
+    if (needsLookupCoords && result.towerCode && typeof this.api.searchTowers === 'function') {
+      const targetDetectionId = this.detectionId();
+      this.api
+        .searchTowers(result.towerCode, 5)
+        .pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe({
+          next: (towers) => {
+            if (this.detectionId() !== targetDetectionId) return;
+            const matched = towers.find((t) => t.id === result.towerId || t.towerCode === result.towerCode);
+            if (!matched || !Number.isFinite(matched.latitude) || !Number.isFinite(matched.longitude)) return;
+            let updatedFromLookup = false;
+            this.detection.update((current) => {
+              if (!current) return null;
+              const hasCoords =
+                current.latitude !== null &&
+                current.latitude !== undefined &&
+                current.longitude !== null &&
+                current.longitude !== undefined;
+              if (hasCoords) return current;
+              updatedFromLookup = true;
+              return { ...current, latitude: matched.latitude, longitude: matched.longitude };
+            });
+            if (updatedFromLookup) {
+              this.coordsFromTower.set(true);
+            }
+          },
+          error: (err: unknown) => {
+            this.toast.error(anomalyErrorMessage(err, 'Không thể tải tọa độ GPS của cột điện đã chọn.'));
+          },
+        });
+    }
+
     this.towerRequired.set(false);
     this.feedbackType.set('success');
     const at = formatVietnamDateTime(new Date().toISOString());
@@ -445,6 +531,7 @@ export class DetectionReview {
           const at = formatVietnamDateTime(new Date().toISOString());
           const itemLabel = item.categoryName || 'khuyết tật';
           const next = this.nextPendingId();
+          this.syncQueueCountersAfterReview(item.id);
           if (next && next !== item.id && next !== '00000000-0000-0000-0000-000000000000') {
             this.toast.success(`Đã xác nhận khuyết tật "${itemLabel}" thành công lúc ${at}.`);
             this.navigateToNext(next);
@@ -479,8 +566,20 @@ export class DetectionReview {
   protected openRejectModal(): void {
     if (!this.canReview() || !this.isReviewable() || this.actionBusy()) return;
     this.selectedRejectReason.set(REJECT_REASONS[0].value);
-    this.rejectDetailNotes.set('');
+    // Giữ lại ghi chú người dùng đã nhập ở form đánh giá để không phải nhập lại.
+    this.rejectDetailNotes.set(this.generalNotes().trim());
     this.showRejectModal.set(true);
+  }
+
+  protected onRejectReasonChange(reasonValue: string): void {
+    this.selectedRejectReason.set(reasonValue);
+    const matched = this.rejectReasons.find((reason) => reason.value === reasonValue);
+    if (!matched || matched.value === 'Other') {
+      return;
+    }
+    if (matched.suggestion) {
+      this.rejectDetailNotes.set(matched.suggestion);
+    }
   }
 
   protected closeRejectModal(): void {
@@ -520,6 +619,7 @@ export class DetectionReview {
           const at = formatVietnamDateTime(new Date().toISOString());
           const itemLabel = item.categoryName || 'khuyết tật';
           const next = this.nextPendingId();
+          this.syncQueueCountersAfterReview(item.id);
           const validNext =
             next && next !== item.id && next !== '00000000-0000-0000-0000-000000000000' ? next : null;
 
@@ -539,6 +639,12 @@ export class DetectionReview {
           this.refreshReviewAfterConflict(item.id, apiErrorCode(err));
         },
       });
+  }
+
+  private syncQueueCountersAfterReview(reviewedId: string): void {
+    this.queueIds.update((ids) => ids.filter((id) => id !== reviewedId));
+    this.pendingCount.update((count) => Math.max(0, count - 1));
+    this.reviewedCount.update((count) => count + 1);
   }
 
   private refreshReviewAfterConflict(id: string, code: string | null): void {

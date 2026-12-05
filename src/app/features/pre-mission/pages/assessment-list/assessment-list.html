@@ -55,14 +55,14 @@
       </select>
     </label>
 
-    <label class="filter-field">
+    <label for="assessment-filter-date" class="filter-field">
       <span class="filter-label">Ngày dự kiến</span>
-      <input
-        type="date"
+      <app-date-input
+        inputId="assessment-filter-date"
         class="filter-date-input"
-        aria-label="Lọc theo ngày dự kiến"
+        ariaLabel="Lọc theo ngày dự kiến"
         [value]="dateInput()"
-        (input)="onDateEvent($event)"
+        (valueChange)="onDateChange($event)"
       />
     </label>
 

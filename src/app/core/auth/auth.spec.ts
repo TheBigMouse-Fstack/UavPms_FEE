@@ -314,6 +314,34 @@ describe('Auth', () => {
     http.expectOne(`${environment.apiBaseUrl}/auth/refresh-token`).flush({ message: 'Expired' }, { status: 401, statusText: 'Unauthorized' });
     expect(auth.lastLogoutReason()).toBe('expired');
   });
+
+  it('sends both oldPassword and currentPassword on changePassword and clears mustChangePassword on success', () => {
+    auth.verifyOtp({ email: 'analyst@evn.vn', otp: '123456', purpose: 'Login' }).subscribe();
+    http.expectOne(`${environment.apiBaseUrl}/auth/otp/verify`).flush({
+      data: {
+        authResult: {
+          accessToken: 'access',
+          refreshToken: 'refresh',
+          user: { id: 'u1', email: 'analyst@evn.vn', role: 'Analyst', mustChangePassword: true },
+        },
+      },
+    });
+    expect(auth.user()?.mustChangePassword).toBe(true);
+
+    auth.changePassword('NewPass@123!', 'Pms@907f6990!').subscribe();
+    const req = http.expectOne(`${environment.apiBaseUrl}/users/change-password`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({
+      oldPassword: 'Pms@907f6990!',
+      currentPassword: 'Pms@907f6990!',
+      newPassword: 'NewPass@123!',
+      confirmPassword: 'NewPass@123!',
+      confirmNewPassword: 'NewPass@123!',
+    });
+    req.flush({ success: true });
+
+    expect(auth.user()?.mustChangePassword).toBe(false);
+  });
 });
 
 const jwtWithExpiry = (expiresAtSeconds: number): string => {

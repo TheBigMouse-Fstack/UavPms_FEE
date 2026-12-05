@@ -4,6 +4,7 @@ import {
   activitySenderKind,
   activitySenderRole,
   assignmentRoleLabel,
+  canCheckInMission,
   canManageMission,
   canPostponeWholeMission,
   canOpenMaintenanceTicket,
@@ -14,6 +15,7 @@ import {
   canViewAllMissions,
   defaultMissionTab,
   findMyAssignment,
+  hasUserCheckedIn,
   maintenanceStatusLabel,
   missionPriorityLabel,
   missionRowLink,
@@ -104,12 +106,14 @@ describe('mission access rules', () => {
       expect(canManageMission('Technician')).toBe(false);
     });
 
-    it('allows start/complete flight and uploads for managers and the flight crew only', () => {
+    it('allows flight ops for flight crew and media uploads for flight crew plus Analyst', () => {
       for (const role of ['Manager', 'SystemAdmin', 'Inspector', 'Pilot']) {
         expect(canOperateFlight(role)).toBe(true);
         expect(canUploadMissionMedia(role)).toBe(true);
       }
-      for (const role of ['Analyst', 'Technician', 'MaintenanceTechnician']) {
+      expect(canOperateFlight('Analyst')).toBe(false);
+      expect(canUploadMissionMedia('Analyst')).toBe(true);
+      for (const role of ['Technician', 'MaintenanceTechnician']) {
         expect(canOperateFlight(role)).toBe(false);
         expect(canUploadMissionMedia(role)).toBe(false);
       }
@@ -123,11 +127,12 @@ describe('mission access rules', () => {
       expect(canReviewDetections('Technician')).toBe(false);
     });
 
-    it('hides the pre-mission link for analysts and maintenance links for non-technicians', () => {
+    it('hides the pre-mission link for analysts and opens maintenance links to every operational role', () => {
       expect(canOpenPreMissionAssessment('Analyst')).toBe(false);
       expect(canOpenPreMissionAssessment('Technician')).toBe(true);
       expect(canOpenMaintenanceTicket('MaintenanceTechnician')).toBe(true);
-      expect(canOpenMaintenanceTicket('Inspector')).toBe(false);
+      expect(canOpenMaintenanceTicket('Inspector')).toBe(true);
+      expect(canOpenMaintenanceTicket('Analyst')).toBe(true);
     });
 
     it('only loads the user directory for roles that may read it', () => {
@@ -272,6 +277,42 @@ describe('mission access rules', () => {
       const noDrone = mission({ status: 'Assigned', team: [assignment({ responseStatus: 'ACCEPTED' })] });
       expect(missionStartBlocker(noDrone, Date.now())).toContain('chưa có UAV');
       expect(missionStartBlocker(mission({ status: 'PendingAcceptance', droneId: 'd1' }), Date.now())).toContain('trạng thái');
+    });
+
+    it('hides check-in only for the inspector who already checked in until mission reaches Ready', () => {
+      const beforeCheckIn = mission({
+        status: 'Confirmed',
+        team: [
+          assignment({ id: 'a1', userId: 'u-ins-1', assignmentRole: 'INSPECTOR', responseStatus: 'ACCEPTED' }),
+          assignment({ id: 'a2', userId: 'u-ins-2', assignmentRole: 'INSPECTOR', responseStatus: 'ACCEPTED' }),
+        ],
+      });
+      expect(hasUserCheckedIn(beforeCheckIn, 'u-ins-1')).toBe(false);
+      expect(canCheckInMission(beforeCheckIn, 'Inspector', 'u-ins-1')).toBe(true);
+      expect(canCheckInMission(beforeCheckIn, 'Inspector', 'u-ins-2')).toBe(true);
+
+      const secondCheckedIn = mission({
+        status: 'Confirmed',
+        team: [
+          assignment({ id: 'a1', userId: 'u-ins-1', assignmentRole: 'INSPECTOR', responseStatus: 'ACCEPTED' }),
+          assignment({
+            id: 'a2',
+            userId: 'u-ins-2',
+            assignmentRole: 'INSPECTOR',
+            responseStatus: 'ACCEPTED',
+            checkedInAt: '2026-12-04T16:00:00Z',
+          }),
+        ],
+      });
+      expect(hasUserCheckedIn(secondCheckedIn, 'u-ins-2')).toBe(true);
+      expect(canCheckInMission(secondCheckedIn, 'Inspector', 'u-ins-2')).toBe(false);
+      expect(hasUserCheckedIn(secondCheckedIn, 'u-ins-1')).toBe(false);
+      expect(canCheckInMission(secondCheckedIn, 'Inspector', 'u-ins-1')).toBe(true);
+
+      const readyMission = mission({ ...secondCheckedIn, status: 'Ready' });
+      expect(hasUserCheckedIn(readyMission, 'u-ins-1')).toBe(true);
+      expect(canCheckInMission(readyMission, 'Inspector', 'u-ins-1')).toBe(false);
+      expect(canCheckInMission(readyMission, 'Inspector', 'u-ins-2')).toBe(false);
     });
   });
 });

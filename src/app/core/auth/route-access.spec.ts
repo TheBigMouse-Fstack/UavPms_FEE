@@ -22,11 +22,11 @@ describe('canAccess', () => {
     expect(canAccess('Analyst', ROUTE_ROLES.preMission)).toBe(false);
   });
 
-  it('limits review and maintenance pages to their roles', () => {
-    expect(canAccess('Analyst', ROUTE_ROLES.aiReview)).toBe(true);
-    expect(canAccess('Inspector', ROUTE_ROLES.aiReview)).toBe(false);
-    expect(canAccess('MaintenanceTechnician', ROUTE_ROLES.maintenance)).toBe(true);
-    expect(canAccess('Analyst', ROUTE_ROLES.maintenance)).toBe(false);
+  it('opens review and maintenance pages to every backend role', () => {
+    for (const role of ['SystemAdmin', 'Manager', 'Analyst', 'Inspector', 'Technician', 'MaintenanceTechnician']) {
+      expect(canAccess(role, ROUTE_ROLES.aiReview)).toBe(true);
+      expect(canAccess(role, ROUTE_ROLES.maintenance)).toBe(true);
+    }
   });
 
   it('limits Reports to SystemAdmin and Manager', () => {

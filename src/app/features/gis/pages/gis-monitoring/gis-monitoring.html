@@ -213,19 +213,17 @@
                 <span>Tọa độ GPS</span>
                 <strong class="tabular-nums">{{ selected.data.latitude.toFixed(5) }}, {{ selected.data.longitude.toFixed(5) }}</strong>
               </div>
+              @let openCount = openAnomaliesForTower(selected.data.id, selected.data.towerCode);
               <div class="info-row">
                 <span>Bất thường đang mở</span>
-                <strong class="tabular-nums" [class.text-danger]="openAnomaliesForTower(selected.data.id, selected.data.towerCode) > 0">
-                  {{ openAnomaliesForTower(selected.data.id, selected.data.towerCode) }}
+                <strong
+                  class="tabular-nums"
+                  [style.color]="openCount > 0 ? '#b91c1c' : '#475569'"
+                  style="font-weight: 600; background: transparent; border: none; padding: 0;"
+                >
+                  {{ openCount }}
                 </strong>
               </div>
-              @let towerAlertsCount = alertsForTower(selected.data.id, selected.data.towerCode).length;
-              @if (towerAlertsCount > 0) {
-                <div class="info-row">
-                  <span>Cảnh báo khẩn cấp</span>
-                  <strong class="tabular-nums text-danger">{{ towerAlertsCount }}</strong>
-                </div>
-              }
             </div>
           } @else if (selected.type === 'anomaly') {
             @if (selected.data.imageUrl) {

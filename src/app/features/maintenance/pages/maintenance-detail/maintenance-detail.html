@@ -1,205 +1,415 @@
 <div class="ops-page maintenance-detail-page">
-<header class="page-header">
-  <div>
-    <nav class="page-breadcrumb" aria-label="Đường dẫn">
-      <a routerLink="/dashboard">Tổng quan</a>
-      <span class="separator">/</span>
-      <a routerLink="/maintenance">Phiếu bảo trì</a>
-      <span class="separator">/</span>
-      <strong>{{ ticket()?.ticketCode || 'Chi tiết' }}</strong>
-    </nav>
-    <h1>{{ ticket() ? 'Phiếu ' + ticket()!.ticketCode : 'Chi tiết phiếu bảo trì' }}</h1>
-  </div>
-  <div class="head-actions">
-    <a class="app-btn-secondary" routerLink="/maintenance">Danh sách phiếu</a>
-  </div>
-</header>
+  <header class="page-header">
+    <div>
+      <nav class="page-breadcrumb" aria-label="Đường dẫn">
+        <a routerLink="/dashboard">Tổng quan</a>
+        <span class="separator">/</span>
+        <a routerLink="/maintenance">Phiếu bảo trì</a>
+        <span class="separator">/</span>
+        <strong>{{ ticket()?.ticketCode || 'Chi tiết' }}</strong>
+      </nav>
+      <h1>{{ ticket() ? 'Phiếu ' + ticket()!.ticketCode : 'Chi tiết phiếu bảo trì' }}</h1>
+    </div>
+    <div class="head-actions">
+      <a class="app-btn-secondary" routerLink="/maintenance">Danh sách phiếu</a>
+    </div>
+  </header>
 
-@if (!ticket() && loading()) {
-  <section class="tower-card"><app-data-state kind="loading" title="Đang tải phiếu bảo trì" /></section>
-} @else if (!ticket() && notFound()) {
-  <section class="tower-card"><app-data-state kind="empty" title="Không tìm thấy phiếu bảo trì" message="Phiếu không tồn tại hoặc đã bị xóa." /></section>
-} @else if (!ticket() && error()) {
-  <section class="tower-card"><app-data-state kind="error" [message]="error()" (retry)="load()" /></section>
-} @else if (ticket(); as data) {
-  <div class="md-layout" [attr.aria-busy]="loading()">
-    <div class="md-main">
-      <section class="tower-card md-card" aria-labelledby="md-info-title">
-        <div class="md-card-head">
-          <h2 id="md-info-title">Thông tin phiếu</h2>
-          <div class="md-pills">
-            <span [class]="statusColorClass(data.status)">{{ statusLabel(data.status) }}</span>
-            <span class="md-sep" aria-hidden="true">·</span>
-            <span [class]="priorityColorClass(data.priority)">Ưu tiên: {{ priorityLabel(data.priority) }}</span>
+  @if (!ticket() && loading()) {
+    <section class="tower-card">
+      <app-data-state kind="loading" title="Đang tải phiếu bảo trì" />
+    </section>
+  } @else if (isUnauthorizedTechnician()) {
+    <section class="tower-card" role="alert" style="padding: 32px 24px; text-align: center">
+      <h2 style="color: #b91c1c; font-weight: 600; margin: 0 0 8px">Từ chối quyền truy cập</h2>
+      <p class="md-note" style="margin: 0 0 16px">
+        Từ chối quyền truy cập: Phiếu bảo trì này đã được phân công cho kỹ thuật viên khác
+      </p>
+      <a class="app-btn-primary" routerLink="/maintenance">Quay về danh sách phiếu</a>
+    </section>
+  } @else if (!ticket() && notFound()) {
+    <section class="tower-card">
+      <app-data-state
+        kind="empty"
+        title="Không tìm thấy phiếu bảo trì"
+        message="Phiếu không tồn tại hoặc đã bị xóa."
+      />
+    </section>
+  } @else if (!ticket() && error()) {
+    <section class="tower-card">
+      <app-data-state kind="error" [message]="error()" (retry)="load()" />
+    </section>
+  } @else if (ticket(); as data) {
+    <div class="md-layout" [attr.aria-busy]="loading()">
+      <div class="md-main">
+        <section class="tower-card md-card" aria-labelledby="md-info-title">
+          <div class="md-card-head">
+            <h2 id="md-info-title">Thông tin phiếu</h2>
+            <div class="md-pills">
+              <span
+                [class]="statusColorClass(data.status)"
+                [style.color]="data.status === 'Cancelled' ? '#b91c1c' : null"
+                [style.font-weight]="'600'"
+                [style.background]="'transparent'"
+                [style.border]="'none'"
+                [style.padding]="'0'"
+              >
+                {{ statusLabel(data.status) }}
+              </span>
+              <span class="md-sep" aria-hidden="true">·</span>
+              <span
+                [class]="priorityColorClass(data.priority)"
+                [style.font-weight]="'600'"
+                [style.background]="'transparent'"
+                [style.border]="'none'"
+                [style.padding]="'0'"
+              >
+                Ưu tiên: {{ priorityLabel(data.priority) }}
+              </span>
+            </div>
           </div>
-        </div>
-        <dl class="md-meta">
-          <div><dt>Mã phiếu</dt><dd class="tabular-nums">{{ data.ticketCode }}</dd></div>
-          <div>
-            <dt>Cột điện</dt>
-            <dd>
-              @if (towerId(); as tid) {
-                <a class="tower-code-link" [routerLink]="['/towers', tid]">{{ data.tower?.towerCode || 'Xem cột điện' }}</a>
-                @if (data.tower?.poleType) { <span class="tower-muted"> · {{ data.tower?.poleType }}</span> }
-              } @else { — }
-            </dd>
-          </div>
-          <div>
-            <dt>Nhiệm vụ bay</dt>
-            <dd>
-              @if (missionId(); as mid) {
-                <a class="tower-code-link" [routerLink]="['/missions', mid]">Xem nhiệm vụ</a>
-              } @else { — }
-            </dd>
-          </div>
-          <div>
-            <dt>Kỹ thuật viên</dt>
-            <dd>
-              @if (data.technicianId) {
-                {{ personName(data.technician) || 'Đã giao' }}
-                @if (isAssignedTechnician()) { <span class="tower-muted">(bạn)</span> }
-              } @else {
-                <span class="md-unassigned">Chưa giao</span>
-              }
-            </dd>
-          </div>
-          <div><dt>Quản lý phụ trách</dt><dd>{{ personName(data.manager) || '—' }}</dd></div>
-          <div>
-            <dt>Hạn xử lý</dt>
-            <dd [class.md-overdue]="isOverdue()">
-              {{ data.dueDate ? (data.dueDate | date: 'dd/MM/yyyy') : '—' }}
-              @if (isOverdue()) { <span>(quá hạn)</span> }
-            </dd>
-          </div>
-          <div><dt>Ngày tạo</dt><dd>{{ data.createdAt | date: 'dd/MM/yyyy HH:mm' }}</dd></div>
-          @if (data.resolvedAt) {
-            <div><dt>Đóng lúc</dt><dd>{{ data.resolvedAt | date: 'dd/MM/yyyy HH:mm' }}</dd></div>
-          }
-          @if (cleanNote(data.description); as desc) {
-            <div class="md-meta-wide"><dt>Mô tả</dt><dd class="md-description">{{ desc }}</dd></div>
-          }
-        </dl>
-      </section>
-
-      <section class="tower-card md-card" aria-labelledby="md-defect-title">
-        <div class="md-card-head">
-          <h2 id="md-defect-title">Khuyết tật cần sửa chữa</h2>
-          @if (data.anomaly?.isEmergencyClass) { <span class="text-rose-600 font-medium">Khẩn cấp</span> }
-        </div>
-        @if (data.anomaly; as anomaly) {
-          <div class="md-defect">
-            <app-defect-image
-              [src]="anomaly.imageUrl || anomaly.cropUrl"
-              [box]="anomaly.imageUrl ? anomaly.boundingBox : undefined"
-              [label]="anomaly.categoryName || ''"
-              [alt]="'Ảnh khuyết tật ' + (anomaly.categoryName || '') + ' của phiếu ' + data.ticketCode"
-            />
-            <dl class="md-meta md-meta-compact">
-              <div><dt>Loại khuyết tật</dt><dd>{{ anomaly.categoryName || anomaly.categoryCode || 'Không xác định' }}</dd></div>
-              <div><dt>Xác nhận lúc</dt><dd>{{ anomaly.validatedAt ? (anomaly.validatedAt | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
-              @if (cleanNote(anomaly.analystNotes); as note) {
-                <div class="md-meta-wide"><dt>Ghi chú của chuyên viên phân tích</dt><dd class="md-description">{{ note }}</dd></div>
-              }
-            </dl>
-          </div>
-        } @else {
-          <p class="md-empty">Không có thông tin khuyết tật.</p>
-        }
-      </section>
-
-      <section class="tower-card md-card" aria-labelledby="md-proofs-title">
-        <div class="md-card-head">
-          <h2 id="md-proofs-title">Ảnh minh chứng <span class="md-count">{{ data.proofs.length }}</span></h2>
-        </div>
-        @if (data.proofs.length) {
-          <ul class="md-gallery">
-            @for (proof of data.proofs; track proof.id; let index = $index) {
-              <li>
-                <figure>
-                  <a [href]="proof.fileUrl" target="_blank" rel="noopener" [attr.aria-label]="'Mở ảnh minh chứng ' + (index + 1) + ' trong thẻ mới'">
-                    <img [src]="proof.fileUrl" [alt]="'Ảnh minh chứng ' + (index + 1)" loading="lazy" width="220" height="165" />
-                  </a>
-                  <figcaption>
-                    <span class="tower-muted">{{ proof.uploadedAt | date: 'dd/MM/yyyy HH:mm' }}</span>
-                    @if (proof.technicianNotes) { <span>{{ proof.technicianNotes }}</span> }
-                  </figcaption>
-                </figure>
-              </li>
+          <dl class="md-meta">
+            <div>
+              <dt>Mã phiếu</dt>
+              <dd class="tabular-nums">{{ data.ticketCode }}</dd>
+            </div>
+            <div>
+              <dt>Cột điện</dt>
+              <dd>
+                @if (towerId(); as tid) {
+                  <a class="tower-code-link" [routerLink]="['/towers', tid]">{{
+                    data.tower?.towerCode || 'Xem cột điện'
+                  }}</a>
+                  @if (data.tower?.poleType) {
+                    <span class="tower-muted"> · {{ data.tower?.poleType }}</span>
+                  }
+                } @else {
+                  —
+                }
+              </dd>
+            </div>
+            <div>
+              <dt>Nhiệm vụ bay</dt>
+              <dd>
+                @if (missionId(); as mid) {
+                  <a class="tower-code-link" [routerLink]="['/missions', mid]">Xem nhiệm vụ</a>
+                } @else {
+                  —
+                }
+              </dd>
+            </div>
+            <div>
+              <dt>Kỹ thuật viên</dt>
+              <dd>
+                @if (data.technicianId) {
+                  {{ personName(data.technician) || 'Đã giao' }}
+                  @if (isAssignedTechnician()) {
+                    <span class="tower-muted">(bạn)</span>
+                  }
+                } @else {
+                  <span class="md-unassigned">Chưa giao</span>
+                }
+              </dd>
+            </div>
+            <div>
+              <dt>Quản lý phụ trách</dt>
+              <dd>{{ personName(data.manager) || '—' }}</dd>
+            </div>
+            <div>
+              <dt>Hạn xử lý</dt>
+              <dd [class.md-overdue]="isOverdue()">
+                {{ data.dueDate ? (data.dueDate | date: 'dd/MM/yyyy') : '—' }}
+                @if (isOverdue()) {
+                  <span>(quá hạn)</span>
+                }
+              </dd>
+            </div>
+            <div>
+              <dt>Ngày tạo</dt>
+              <dd>{{ data.createdAt | date: 'dd/MM/yyyy HH:mm' }}</dd>
+            </div>
+            @if (data.resolvedAt) {
+              <div>
+                <dt>Đóng lúc</dt>
+                <dd>{{ data.resolvedAt | date: 'dd/MM/yyyy HH:mm' }}</dd>
+              </div>
             }
-          </ul>
-        } @else {
-          <p class="md-empty">Chưa có ảnh minh chứng sau sửa chữa.</p>
-        }
-        @if (canAddEvidence()) {
-          <div class="md-subform"><app-proof-upload [ticketId]="data.id" (uploaded)="onProofUploaded($event)" /></div>
-        }
-      </section>
+            @if (cleanNote(data.description); as desc) {
+              <div class="md-meta-wide">
+                <dt>Mô tả</dt>
+                <dd class="md-description">{{ desc }}</dd>
+              </div>
+            }
+          </dl>
+        </section>
+
+        <section class="tower-card md-card" aria-labelledby="md-defect-title">
+          <div class="md-card-head">
+            <h2 id="md-defect-title">Khuyết tật cần sửa chữa</h2>
+            @if (data.anomaly?.isEmergencyClass) {
+              <span class="text-rose-600 font-medium">Khẩn cấp</span>
+            }
+          </div>
+          @if (data.anomaly; as anomaly) {
+            <div class="md-defect">
+              <app-defect-image
+                [src]="anomaly.imageUrl || anomaly.cropUrl"
+                [box]="anomaly.imageUrl ? anomaly.boundingBox : undefined"
+                [label]="anomaly.categoryName || ''"
+                [alt]="
+                  'Ảnh khuyết tật ' + (anomaly.categoryName || '') + ' của phiếu ' + data.ticketCode
+                "
+              />
+              <dl class="md-meta md-meta-compact">
+                <div>
+                  <dt>Loại khuyết tật</dt>
+                  <dd>{{ anomaly.categoryName || anomaly.categoryCode || 'Không xác định' }}</dd>
+                </div>
+                <div>
+                  <dt>Xác nhận lúc</dt>
+                  <dd>
+                    {{
+                      anomaly.validatedAt ? (anomaly.validatedAt | date: 'dd/MM/yyyy HH:mm') : '—'
+                    }}
+                  </dd>
+                </div>
+                @if (cleanNote(anomaly.analystNotes); as note) {
+                  <div class="md-meta-wide">
+                    <dt>Ghi chú của chuyên viên phân tích</dt>
+                    <dd class="md-description">{{ note }}</dd>
+                  </div>
+                }
+              </dl>
+            </div>
+          } @else {
+            <p class="md-empty">Không có thông tin khuyết tật.</p>
+          }
+        </section>
+
+        <section class="tower-card md-card" aria-labelledby="md-proofs-title">
+          <div class="md-card-head">
+            <h2 id="md-proofs-title">
+              Ảnh minh chứng <span class="md-count">{{ data.proofs.length }}</span>
+            </h2>
+          </div>
+          @if (data.proofs.length) {
+            <ul class="md-gallery">
+              @for (proof of data.proofs; track proof.id; let index = $index) {
+                <li>
+                  <figure>
+                    <a
+                      [href]="proof.fileUrl"
+                      target="_blank"
+                      rel="noopener"
+                      [attr.aria-label]="'Mở ảnh minh chứng ' + (index + 1) + ' trong thẻ mới'"
+                    >
+                      <img
+                        [src]="proof.fileUrl"
+                        [alt]="'Ảnh minh chứng ' + (index + 1)"
+                        loading="lazy"
+                        width="220"
+                        height="165"
+                      />
+                    </a>
+                    <figcaption>
+                      <span class="tower-muted">{{
+                        proof.uploadedAt | date: 'dd/MM/yyyy HH:mm'
+                      }}</span>
+                      @if (proof.technicianNotes) {
+                        <span>{{ proof.technicianNotes }}</span>
+                      }
+                    </figcaption>
+                  </figure>
+                </li>
+              }
+            </ul>
+          } @else {
+            <p class="md-empty">Chưa có ảnh minh chứng sau sửa chữa.</p>
+          }
+          @if (canAddEvidence()) {
+            <div class="md-subform">
+              <app-proof-upload [ticketId]="data.id" (uploaded)="onProofUploaded($event)" />
+            </div>
+          }
+        </section>
+      </div>
+
+      <aside class="md-side" aria-label="Tiến độ và thao tác">
+        <section class="tower-card md-card" aria-labelledby="md-timeline-title">
+          <div class="md-card-head"><h2 id="md-timeline-title">Tiến độ</h2></div>
+          <app-ticket-timeline [ticket]="data" />
+        </section>
+
+        <section class="tower-card md-card" aria-labelledby="md-actions-title">
+          <div class="md-card-head"><h2 id="md-actions-title">Thao tác</h2></div>
+
+          @if (isClosed()) {
+            <p class="md-note">Phiếu đã được nghiệm thu và đóng.</p>
+          } @else if (isCancelled()) {
+            <p class="md-note">Phiếu đã bị hủy.</p>
+          } @else if (data.status === 'InProgress' && canAddEvidence() && !hasProof()) {
+            <p class="md-note">
+              Vui lòng tải lên ít nhất 1 ảnh minh chứng sau sửa chữa để mở nút Gửi nghiệm thu.
+            </p>
+          } @else if (!hasActions() && !canAddEvidence()) {
+            <p class="md-note">
+              @if (isTechnician() && !isAssignedTechnician()) {
+                Phiếu này không được giao cho bạn nên chỉ có thể xem.
+              } @else if (data.status === 'PendingVerification') {
+                Phiếu đang chờ quản lý nghiệm thu.
+              } @else {
+                Bạn không có thao tác nào trên phiếu ở trạng thái hiện tại.
+              }
+            </p>
+          }
+
+          @if (canAssign()) {
+            <app-assign-technician
+              [ticket]="data"
+              [regionId]="data.tower?.regionId"
+              [missionTechnicianIds]="missionTechnicianIds()"
+              [ticketCountDeltas]="technicianTicketCounts()"
+              (assigned)="onAssigned($event)"
+            />
+          }
+
+          @if (canStart() || canSubmit() || canClose() || canCancel()) {
+            <div class="md-buttons">
+              @if (canStart()) {
+                <button type="button" class="app-btn-primary" (click)="ask('start')">
+                  Bắt đầu sửa chữa
+                </button>
+              }
+              @if (canSubmit()) {
+                <button type="button" class="app-btn-primary" (click)="ask('submit')">
+                  Gửi nghiệm thu
+                </button>
+              }
+              @if (canClose()) {
+                <button type="button" class="app-btn-primary" (click)="ask('close')">
+                  Nghiệm thu &amp; đóng phiếu
+                </button>
+              }
+              @if (canCancel()) {
+                <button
+                  type="button"
+                  class="app-btn-secondary"
+                  [style.color]="'#b91c1c'"
+                  [style.border-color]="'#fecaca'"
+                  (click)="openCancelDialog()"
+                >
+                  Hủy phiếu
+                </button>
+              }
+            </div>
+          }
+        </section>
+      </aside>
     </div>
 
-    <aside class="md-side" aria-label="Tiến độ và thao tác">
-      <section class="tower-card md-card" aria-labelledby="md-timeline-title">
-        <div class="md-card-head"><h2 id="md-timeline-title">Tiến độ</h2></div>
-        <app-ticket-timeline [ticket]="data" />
-      </section>
+    @if (actionConfig(); as config) {
+      <app-tower-confirm-dialog
+        [title]="config.title"
+        [message]="config.message"
+        [confirmLabel]="config.label"
+        tone="primary"
+        [busy]="actionBusy()"
+        (confirmed)="runAction()"
+        (closed)="cancelAction()"
+      />
+    }
 
-      <section class="tower-card md-card" aria-labelledby="md-actions-title">
-        <div class="md-card-head"><h2 id="md-actions-title">Thao tác</h2></div>
-
-        @if (isClosed()) {
-          <p class="md-note">Phiếu đã được nghiệm thu và đóng.</p>
-        } @else if (isCancelled()) {
-          <p class="md-note">Phiếu đã bị hủy.</p>
-        } @else if (data.status === 'InProgress' && canAddEvidence() && !hasProof()) {
-          <p class="md-note">Vui lòng tải lên ít nhất 1 ảnh minh chứng sau sửa chữa để mở nút Gửi nghiệm thu.</p>
-        } @else if (!hasActions() && !canAddEvidence()) {
+    @if (cancelDialogOpen()) {
+      <dialog
+        open
+        class="tower-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="cancel-ticket-title"
+        [style.position]="'fixed'"
+        [style.inset]="'0'"
+        [style.margin]="'auto'"
+        [style.z-index]="'1000'"
+        [style.max-width]="'460px'"
+        [style.width]="'calc(100% - 32px)'"
+        [style.border]="'1px solid #cbd5e1'"
+        [style.border-radius]="'10px'"
+        [style.padding]="'20px'"
+        [style.background]="'#ffffff'"
+        [style.box-shadow]="'0 20px 50px rgba(15, 23, 42, 0.25)'"
+      >
+        <header class="md-card-head">
+          <h2 id="cancel-ticket-title">Hủy phiếu bảo trì</h2>
+          <button
+            type="button"
+            class="app-btn-secondary"
+            aria-label="Đóng hộp thoại hủy phiếu"
+            [disabled]="cancelBusy()"
+            (click)="closeCancelDialog()"
+          >
+            ×
+          </button>
+        </header>
+        <div>
           <p class="md-note">
-            @if (isTechnician() && !isAssignedTechnician()) {
-              Phiếu này không được giao cho bạn nên chỉ có thể xem.
-            } @else if (data.status === 'PendingVerification') {
-              Phiếu đang chờ quản lý nghiệm thu.
-            } @else {
-              Bạn không có thao tác nào trên phiếu ở trạng thái hiện tại.
-            }
+            Xác nhận hủy phiếu <strong>{{ data.ticketCode }}</strong
+            >? Thao tác này không thể hoàn tác.
           </p>
-        }
-
-        @if (canAssign()) {
-          <app-assign-technician [ticket]="data" (assigned)="onAssigned()" />
-        }
-
-        @if (canStart() || canSubmit() || canClose()) {
-          <div class="md-buttons">
-            @if (canStart()) {
-              <button type="button" class="app-btn-primary" (click)="ask('start')">
-                Bắt đầu sửa chữa
-              </button>
-            }
-            @if (canSubmit()) {
-              <button type="button" class="app-btn-primary" (click)="ask('submit')">
-                Gửi nghiệm thu
-              </button>
-            }
-            @if (canClose()) {
-              <button type="button" class="app-btn-primary" (click)="ask('close')">
-                Nghiệm thu &amp; đóng phiếu
-              </button>
-            }
-          </div>
-        }
-      </section>
-    </aside>
-  </div>
-
-  @if (actionConfig(); as config) {
-    <app-tower-confirm-dialog
-      [title]="config.title"
-      [message]="config.message"
-      [confirmLabel]="config.label"
-      tone="primary"
-      [busy]="actionBusy()"
-      (confirmed)="runAction()"
-      (closed)="cancelAction()"
-    />
+          <label for="cancel-ticket-reason" class="filter-label">Lý do hủy phiếu</label>
+          <textarea
+            id="cancel-ticket-reason"
+            rows="3"
+            maxlength="500"
+            [value]="cancelReason()"
+            (input)="onCancelReasonInput($event)"
+            placeholder="Nhập lý do hủy phiếu bảo trì..."
+            [disabled]="cancelBusy()"
+            [style.width]="'100%'"
+            [style.margin-top]="'6px'"
+            [style.padding]="'8px 10px'"
+            [style.border]="'1px solid #cbd5e1'"
+            [style.border-radius]="'6px'"
+            [style.font-family]="'inherit'"
+            [style.font-size]="'13.5px'"
+          ></textarea>
+          @if (cancelReasonError()) {
+            <p
+              role="alert"
+              [style.color]="'#b91c1c'"
+              [style.font-size]="'12.5px'"
+              [style.margin]="'6px 0 0'"
+            >
+              {{ cancelReasonError() }}
+            </p>
+          }
+        </div>
+        <footer
+          class="md-buttons"
+          [style.display]="'flex'"
+          [style.justify-content]="'flex-end'"
+          [style.gap]="'8px'"
+          [style.margin-top]="'16px'"
+        >
+          <button
+            type="button"
+            class="app-btn-secondary"
+            [disabled]="cancelBusy()"
+            (click)="closeCancelDialog()"
+          >
+            Đóng
+          </button>
+          <button
+            type="button"
+            class="app-btn-primary"
+            [style.background]="'#b91c1c'"
+            [style.border-color]="'#b91c1c'"
+            [disabled]="cancelBusy()"
+            (click)="confirmCancelTicket()"
+          >
+            {{ cancelBusy() ? 'Đang hủy...' : 'Xác nhận hủy phiếu' }}
+          </button>
+        </footer>
+      </dialog>
+    }
   }
-}
 </div>

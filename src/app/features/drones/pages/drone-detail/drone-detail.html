@@ -213,6 +213,8 @@
         @if (latestInspectionError()) {
           <p class="muted" role="alert">{{ latestInspectionError() }}</p>
           <ng-container [appFeedbackToast]="latestInspectionError()" />
+        } @else if (latestInspectionLoaded() && !latestInspection()) {
+          <p class="muted">UAV hiện chưa có biên bản kiểm định kỹ thuật nào.</p>
         }
 
         @if (missingMetricLabels().length) {

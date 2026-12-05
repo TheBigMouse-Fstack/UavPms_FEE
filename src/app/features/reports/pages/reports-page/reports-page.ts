@@ -7,24 +7,32 @@ import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { finalize, Subscription } from 'rxjs';
 import { ToastService } from '../../../../core/toast/toast.service';
+import { DateInput } from '../../../../shared/components/date-input/date-input';
 import { Pagination } from '../../../../shared/components/pagination/pagination';
-import { statusColorClass } from '../../../../shared/status/status';
 import { parseDateInputToIso } from '../../../../shared/utils';
+import { formatAsiaDate, parseVietnameseDateToIso } from '../../../../shared/utils/date-utils';
 import {
   RegionOption,
   ReportCreateRequest,
   ReportFileFormat,
   ReportItem,
-  ReportStatistics,
+  ReportMissionOption,
 } from '../../../../models/reports.models';
 import { ReportsApi } from '../../data-access/reports-api';
+import { saveReportFile } from '../../data-access/save-report-file';
 
 const FORMAT_LABELS: Record<ReportFileFormat, string> = { pdf: 'PDF', excel: 'Excel' };
 const FORMAT_EXTENSIONS: Record<ReportFileFormat, string> = { pdf: 'pdf', excel: 'xlsx' };
 
+function missionCalendarDate(value: string | null | undefined): string {
+  if (!value) return '';
+  const displayDate = formatAsiaDate(value, { dateOnly: true });
+  return parseVietnameseDateToIso(displayDate);
+}
+
 @Component({
   selector: 'app-reports-page',
-  imports: [FeedbackToast, ReactiveFormsModule, RouterLink, DatePipe, Pagination],
+  imports: [FeedbackToast, ReactiveFormsModule, RouterLink, DatePipe, Pagination, DateInput],
   templateUrl: './reports-page.html',
   styleUrl: './reports-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -72,26 +80,34 @@ export class ReportsPage implements OnInit {
 
   // Filter signals
   protected readonly searchQuery = signal('');
-  protected readonly selectedStatus = signal('all');
   protected readonly selectedRegionId = signal('');
   protected readonly currentPage = signal(1);
   protected readonly pageSize = signal(10);
   protected readonly totalItems = signal(0);
   protected readonly totalPages = signal(1);
 
-  protected readonly stats = signal<ReportStatistics>({
-    total: 0,
-    byType: { defect: 0, periodic: 0, thermal: 0, corridor: 0 },
-    byStatus: { approved: 0, pending: 0, draft: 0 },
-  });
-
   protected readonly regions = signal<readonly RegionOption[]>([]);
 
   // Create modal
   protected readonly isCreateModalOpen = signal(false);
-
+  protected readonly createType = signal<'defect' | 'mission'>('defect');
+  protected readonly missionOptions = signal<readonly ReportMissionOption[]>([]);
+  protected readonly missionSearch = signal('');
+  protected readonly missionOptionsPage = signal(1);
+  protected readonly missionOptionsTotalPages = signal(1);
+  protected readonly missionOptionsLoading = signal(false);
+  protected readonly missionOptionsError = signal('');
+  private readonly selectedMissionId = signal('');
+  protected readonly selectedMission = computed(() =>
+    this.missionOptions().find((mission) => mission.id === this.selectedMissionId()) ?? null,
+  );
+  protected readonly missionStartDate = computed(() => missionCalendarDate(this.selectedMission()?.plannedStart));
+  protected readonly missionEndDate = computed(() => missionCalendarDate(this.selectedMission()?.plannedEnd));
+  private missionSearchTimer?: ReturnType<typeof setTimeout>;
+  private missionOptionsSub: Subscription | null = null;
   protected readonly createForm = this.fb.nonNullable.group({
     title: ['', [Validators.required, Validators.maxLength(255)]],
+    missionId: [''],
     regionId: [''],
     dateFrom: [''],
     dateTo: [''],
@@ -103,8 +119,7 @@ export class ReportsPage implements OnInit {
   protected readonly hasActiveFilters = computed(() =>
     Boolean(
       this.searchQuery().trim() ||
-        this.selectedRegionId() ||
-        this.selectedStatus() !== 'all',
+        this.selectedRegionId(),
     ),
   );
 
@@ -122,7 +137,6 @@ export class ReportsPage implements OnInit {
   private getCacheKey(targetPage: number): string {
     return [
       this.searchQuery().trim().toLowerCase(),
-      this.selectedStatus(),
       this.selectedRegionId(),
       targetPage,
       this.pageSize(),
@@ -151,7 +165,6 @@ export class ReportsPage implements OnInit {
     this.activeLoadSub = this.reportsApi
       .listReports({
         search: this.searchQuery().trim(),
-        status: this.selectedStatus(),
         regionId: this.selectedRegionId() || undefined,
         page: targetPage,
         pageSize: this.pageSize(),
@@ -195,13 +208,6 @@ export class ReportsPage implements OnInit {
       });
   }
 
-  protected loadStatistics(): void {
-    this.reportsApi
-      .getStatistics()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({ next: (data) => this.stats.set(data) });
-  }
-
   protected onSearchEvent(event: Event): void {
     const target = event.target as HTMLInputElement | null;
     this.onSearchInput(target?.value ?? '');
@@ -212,25 +218,11 @@ export class ReportsPage implements OnInit {
     this.onRegionChange(target?.value ?? '');
   }
 
-  protected onStatusEvent(event: Event): void {
-    const target = event.target as HTMLSelectElement | null;
-    this.onStatusChange(target?.value ?? 'all');
-  }
-
   protected resetFilters(): void {
     clearTimeout(this.searchDebounceTimer);
     this.searchQuery.set('');
     this.selectedRegionId.set('');
-    this.selectedStatus.set('all');
     this.loadReports(1);
-  }
-
-  protected reportStatusColorClass(status: string): string {
-    const s = (status || '').toLowerCase();
-    if (s === 'approved') return 'text-emerald-600 font-medium';
-    if (s === 'pending') return 'text-amber-700 font-medium';
-    if (s === 'draft') return 'text-slate-600 font-medium';
-    return statusColorClass(status);
   }
 
   protected onSearchInput(val: string): void {
@@ -239,11 +231,6 @@ export class ReportsPage implements OnInit {
     this.searchDebounceTimer = setTimeout(() => {
       this.loadReports(1);
     }, 300);
-  }
-
-  protected onStatusChange(status: string): void {
-    this.selectedStatus.set(status);
-    this.loadReports(1);
   }
 
   protected onRegionChange(regionId: string): void {
@@ -280,14 +267,7 @@ export class ReportsPage implements OnInit {
       .subscribe({
         next: ({ blob, fileName }) => {
           const name = fileName || `${report.code || report.id}.${FORMAT_EXTENSIONS[format]}`;
-          const blobUrl = URL.createObjectURL(blob);
-          const anchor = document.createElement('a');
-          anchor.href = blobUrl;
-          anchor.download = name;
-          document.body.appendChild(anchor);
-          anchor.click();
-          document.body.removeChild(anchor);
-          URL.revokeObjectURL(blobUrl);
+          saveReportFile(blob, name);
           this.showToast(`Đã tải tệp ${FORMAT_LABELS[format]} thành công.`, 'success');
         },
         error: (err: unknown) => {
@@ -301,21 +281,87 @@ export class ReportsPage implements OnInit {
   }
 
   protected openCreateModal(): void {
+    clearTimeout(this.missionSearchTimer);
+    this.missionOptionsSub?.unsubscribe();
+    this.missionSearch.set('');
+    this.missionOptions.set([]);
+    this.missionOptionsError.set('');
     this.createForm.reset({
+      missionId: '',
       regionId: this.selectedRegionId(),
       title: '',
       dateFrom: '',
       dateTo: '',
       description: '',
     });
+    this.createType.set('defect');
+    this.createForm.controls.title.setValidators([Validators.required, Validators.maxLength(255)]);
+    this.createForm.controls.title.updateValueAndValidity();
+    this.selectedMissionId.set('');
     this.isCreateModalOpen.set(true);
   }
 
+  protected onCreateTypeChange(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    if (value !== 'defect' && value !== 'mission') return;
+    this.createType.set(value);
+    this.selectedMissionId.set('');
+    this.createForm.reset({ title: '', missionId: '', regionId: '', dateFrom: '', dateTo: '', description: '' });
+    this.createForm.controls.title.setValidators(value === 'defect' ? [Validators.required, Validators.maxLength(255)] : []);
+    this.createForm.controls.title.updateValueAndValidity();
+    if (value === 'mission') this.loadMissionOptions(1);
+  }
+
+  protected onMissionSearch(event: Event): void {
+    const value = (event.target as HTMLInputElement).value;
+    this.missionSearch.set(value);
+    this.selectedMissionId.set('');
+    this.createForm.controls.missionId.setValue('');
+    this.createForm.controls.dateFrom.setValue('');
+    this.createForm.controls.dateTo.setValue('');
+    clearTimeout(this.missionSearchTimer);
+    this.missionSearchTimer = setTimeout(() => this.loadMissionOptions(1), 300);
+  }
+
+  protected loadMissionOptions(page: number): void {
+    this.missionOptionsSub?.unsubscribe();
+    this.missionOptionsLoading.set(true);
+    this.missionOptionsError.set('');
+    this.missionOptionsSub = this.reportsApi.listMissionOptions(this.missionSearch(), page)
+      .pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.missionOptionsLoading.set(false)))
+      .subscribe({
+        next: (result) => {
+          this.missionOptions.set(page === 1 ? result.items : [...this.missionOptions(), ...result.items]);
+          this.missionOptionsPage.set(result.page);
+          this.missionOptionsTotalPages.set(result.totalPages);
+        },
+        error: (error: unknown) => {
+          this.missionOptions.set([]);
+          this.missionOptionsError.set(this.describeBackendError(error, 'Không thể tải danh sách nhiệm vụ.'));
+        },
+      });
+  }
+
+  protected onMissionChange(event: Event): void {
+    const id = (event.target as HTMLSelectElement).value;
+    this.selectedMissionId.set(id);
+    this.createForm.controls.missionId.setValue(id);
+    this.createForm.controls.dateFrom.setValue(this.missionStartDate());
+    this.createForm.controls.dateTo.setValue(this.missionEndDate());
+  }
+
   protected closeCreateModal(): void {
-    if (!this.isSubmitting()) this.isCreateModalOpen.set(false);
+    if (this.isSubmitting()) return;
+    clearTimeout(this.missionSearchTimer);
+    this.missionOptionsSub?.unsubscribe();
+    this.isCreateModalOpen.set(false);
   }
 
   protected createReport(): void {
+    if (this.createType() === 'mission') {
+      this.createFromMission();
+      return;
+    }
     const rawTitle = this.createForm.controls.title.value.trim();
     if (this.createForm.invalid || !rawTitle) {
       if (!rawTitle) {
@@ -367,6 +413,46 @@ export class ReportsPage implements OnInit {
       });
   }
 
+  private createFromMission(): void {
+    if (this.isSubmitting()) return;
+    const mission = this.selectedMission();
+    const value = this.createForm.getRawValue();
+    const start = this.missionStartDate();
+    const end = this.missionEndDate();
+    if (!mission) {
+      this.showToast('Vui lòng chọn nhiệm vụ.', 'error');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || start > end) {
+      this.showToast('Nhiệm vụ chưa có thời gian hợp lệ từ máy chủ.', 'error');
+      return;
+    }
+    const fromDateIsValid = Boolean(parseDateInputToIso(value.dateFrom, 'start'));
+    const toDateIsValid = Boolean(parseDateInputToIso(value.dateTo, 'end'));
+    if (!fromDateIsValid || !toDateIsValid || value.dateFrom < start || value.dateTo > end || value.dateFrom > value.dateTo) {
+      this.showToast('Khoảng ngày báo cáo phải nằm trong thời gian nhiệm vụ.', 'error');
+      return;
+    }
+    this.isSubmitting.set(true);
+    this.reportsApi.createMissionReport({
+      missionId: mission.id,
+      dateFrom: value.dateFrom,
+      dateTo: value.dateTo,
+      description: value.description.trim() || undefined,
+    }).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => this.isSubmitting.set(false)),
+    ).subscribe({
+      next: () => {
+        this.isCreateModalOpen.set(false);
+        this.showToast('Đã tạo báo cáo nhiệm vụ.', 'success');
+        this.pageCache.clear();
+        this.loadReports(1, { forceRefresh: true });
+      },
+      error: (error: unknown) => this.showToast(this.describeBackendError(error, 'Không thể tạo báo cáo nhiệm vụ. Backend chưa hỗ trợ hoặc đã từ chối yêu cầu.'), 'error'),
+    });
+  }
+
   protected openDeleteConfirm(): void {
     if (this.selectedReportId()) this.isDeleteConfirmOpen.set(true);
   }
@@ -407,7 +493,13 @@ export class ReportsPage implements OnInit {
    * Chỉ dùng `fallback` khi BE không trả nội dung nào đọc được.
    */
   private describeBackendError(err: unknown, fallback: string): string {
-    if (!(err instanceof HttpErrorResponse) || !err.error || typeof err.error !== 'object') return fallback;
+    if (err instanceof Error && !(err instanceof HttpErrorResponse)) return err.message;
+    if (!(err instanceof HttpErrorResponse)) return fallback;
+    let statusMessage = fallback;
+    if (err.status === 403) statusMessage = 'Bạn không có quyền thực hiện thao tác báo cáo này.';
+    if (err.status === 404) statusMessage = 'Backend chưa có endpoint này hoặc không tìm thấy dữ liệu.';
+    if (err.status === 501) statusMessage = 'Backend chưa triển khai chức năng báo cáo này.';
+    if (!err.error || typeof err.error !== 'object') return statusMessage;
     const body = err.error as Record<string, unknown>;
     const parts: string[] = [];
 
@@ -426,20 +518,7 @@ export class ReportsPage implements OnInit {
     if (typeof body['message'] === 'string' && body['message']) parts.push(body['message']);
     if (typeof body['detail'] === 'string' && body['detail']) parts.push(body['detail']);
 
-    return parts.length ? parts.join(' | ') : fallback;
-  }
-
-  protected statusTone(status: string): string {
-    switch (status) {
-      case 'approved':
-        return 'success';
-      case 'pending':
-        return 'warning';
-      case 'draft':
-        return 'neutral';
-      default:
-        return 'neutral';
-    }
+    return parts.length ? parts.join(' | ') : statusMessage;
   }
 
   protected showToast(msg: string, type: 'success' | 'error' | 'info' = 'success'): void {

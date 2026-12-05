@@ -16,6 +16,7 @@ export const routes: Routes = [
     path: '', canActivate: [authGuard], loadComponent: () => import('./core/layout/shell/shell').then((m) => m.Shell),
     children: [
       { path: 'dashboard', providers: [{ provide: FIELD_MISSIONS_API, useExisting: MissionsApi }], loadComponent: () => import('./features/monitor/pages/dashboard/dashboard').then((m) => m.Dashboard), title: 'Tổng quan giám sát | UAV-PMS' },
+      { path: 'monitor', providers: [{ provide: FIELD_MISSIONS_API, useExisting: MissionsApi }], loadComponent: () => import('./features/monitor/pages/dashboard/dashboard').then((m) => m.Dashboard), title: 'Tổng quan giám sát | UAV-PMS' },
       { path: 'inspections', redirectTo: 'missions', pathMatch: 'full' },
       { path: 'account/settings', loadComponent: () => import('./features/auth/pages/change-password/change-password').then((m) => m.ChangePassword), title: 'Cài đặt tài khoản | UAV-PMS' },
       { path: 'change-password', redirectTo: 'account/settings', pathMatch: 'full' },
@@ -63,6 +64,7 @@ export const routes: Routes = [
       { path: 'missions/:id/inspector', canActivate: [roleGuard(ROUTE_ROLES.missionAssignee)], loadComponent: () => import('./features/missions/pages/mission-inspector/mission-inspector').then((m) => m.MissionInspector), title: 'Tiếp nhận nhiệm vụ | UAV-PMS' },
       { path: 'missions/:id', loadComponent: () => import('./features/missions/pages/mission-detail/mission-detail').then((m) => m.MissionDetail), title: 'Chi tiết nhiệm vụ | UAV-PMS' },
       { path: 'missions', loadComponent: () => import('./features/missions/pages/mission-list/mission-list').then((m) => m.MissionList), title: 'Quản lý nhiệm vụ | UAV-PMS' },
+      { path: 'reports/mission/:id', canActivate: [roleGuard(ROUTE_ROLES.reports)], loadComponent: () => import('./features/reports/pages/mission-report-page/mission-report-page').then((m) => m.MissionReportPage), title: 'Báo cáo nhiệm vụ | UAV-PMS' },
       { path: 'reports', canActivate: [roleGuard(ROUTE_ROLES.reports)], loadComponent: () => import('./features/reports/pages/reports-page/reports-page').then((m) => m.ReportsPage), title: 'Báo cáo & Phân tích | UAV-PMS' },
       { path: '403', loadComponent: () => import('./features/shared/pages/forbidden/forbidden').then((m) => m.Forbidden), title: '403 Quyền truy cập bị từ chối | UAV-PMS' },
     ],

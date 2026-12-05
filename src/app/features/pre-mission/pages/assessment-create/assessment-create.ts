@@ -16,10 +16,11 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormBuilder, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Map as MapLibreMap, Marker } from 'maplibre-gl';
-import { finalize } from 'rxjs';
+import { finalize, Subscription } from 'rxjs';
 import { AssessmentTowerOption, PreMissionAssessment, RegionOption } from '../../../../models/pre-mission.models';
 import { MissionTargetSelection } from '../../../missions/data-access/mission-target-selection';
 import { isValidGuid, PreMissionApi } from '../../data-access/pre-mission-api';
+import { DateInput } from '../../../../shared/components/date-input/date-input';
 import { describeHttpError } from '../../../../shared/errors/business-error-messages';
 import {
   buildLocalGisStyle,
@@ -33,38 +34,139 @@ import {
   setLocalGisRouteLine,
 } from '../../../../shared/gis/local-gis';
 import { IdempotencyKeyTracker } from '../../../../shared/idempotency/idempotency-key';
+import { formatVietnamDate } from '../../../../shared/utils/date-format.util';
+import { parseVietnameseDateToIso } from '../../../../shared/utils/date-utils';
 
 const QUOTA_FIELDS = ['inspectorCount', 'analystCount', 'technicianCount', 'maxDronesLimit'] as const;
 type QuotaField = typeof QUOTA_FIELDS[number];
 const positiveQuota = (value: number | null | undefined): number =>
   value != null && Number.isFinite(value) && value > 0 ? value : 1;
 
-function formatDatetimeLocal(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+// Mốc giờ Việt Nam (UTC+7) quy đổi sang UTC để giữ đúng ngày dương lịch ở cả UTC+7 lẫn UTC.
+const VIETNAM_START_OF_WORKDAY_UTC_SUFFIX = 'T00:00:00.000Z';
+const VIETNAM_LAST_START_UTC_SUFFIX = 'T16:59:00.000Z';
+const VIETNAM_END_OF_DAY_UTC_SUFFIX = 'T16:59:59.000Z';
+const VIETNAM_DEFAULT_DATE_CUTOFF_UTC_SUFFIX = 'T16:55:00.000Z';
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const START_LEAD_MS = 5 * 60 * 1000;
+const START_SLOT_MS = 15 * 60 * 1000;
+const MAX_ASSESSMENT_WINDOW_DAYS = 7;
+
+/** Cộng/trừ số ngày lịch trên ngày `YYYY-MM-DD` hoặc `dd/MM/yyyy` theo UTC để không bị lệch múi giờ. */
+export function addCalendarDays(dateValue: string, days: number): string {
+  const iso = parseVietnameseDateToIso(dateValue);
+  if (!iso) return '';
+  const [yearText, monthText, dayText] = iso.split('-');
+  const next = new Date(Date.UTC(Number(yearText), Number(monthText) - 1, Number(dayText) + days));
+  const year = String(next.getUTCFullYear()).padStart(4, '0');
+  const month = String(next.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(next.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
-function dateWindowValidator(control: AbstractControl): ValidationErrors | null {
-  const start = control.get('plannedStart')?.value;
-  const end = control.get('plannedEnd')?.value;
-  if (!start || !end) return null;
-  return new Date(end) <= new Date(start) ? { endBeforeStart: true } : null;
+/** Đổi mốc thời gian bất kỳ sang ngày lịch `YYYY-MM-DD` theo múi giờ Việt Nam (UTC+7). */
+export function toVietnamIsoDate(value: string | Date): string {
+  const formatted = formatVietnamDate(value, '');
+  return formatted ? parseVietnameseDateToIso(formatted) : '';
 }
 
-function notInPastValidator(control: AbstractControl): ValidationErrors | null {
-  const start = control.get('plannedStart')?.value;
-  if (!start) return null;
-  // Cho phép lệch đồng hồ 15 phút.
-  return new Date(start).getTime() < Date.now() - 15 * 60 * 1000 ? { startInPast: true } : null;
+function defaultAssessmentDate(nowMs = Date.now()): string {
+  const today = toVietnamIsoDate(new Date(nowMs));
+  if (!today) return '';
+  const cutoffMs = Date.parse(`${today}${VIETNAM_DEFAULT_DATE_CUTOFF_UTC_SUFFIX}`);
+  if (nowMs >= cutoffMs) {
+    return toVietnamIsoDate(new Date(nowMs + ONE_DAY_MS));
+  }
+  return today;
 }
 
 /**
- * Lập hồ sơ đánh giá tiền khả thi (MF01): chọn khu vực, các cột điện cần kiểm tra và khung giờ bay dự kiến.
- * Gửi `POST /pre-mission-assessments` với `{ regionId, plannedStart, plannedEnd, towerIds }`.
+ * Chuyển ngày bắt đầu (`YYYY-MM-DD` hoặc `dd/MM/yyyy`) thành ISO UTC gửi backend.
+ * Ngày tương lai dùng 07:00 UTC+7 (`00:00Z`); ngày hôm nay sau 07:00 đẩy lên mốc 15 phút kế tiếp.
+ */
+export function buildPlannedStartIso(dateValue: string, nowMs = Date.now()): string {
+  const isoDay = parseVietnameseDateToIso(dateValue);
+  if (!isoDay) return dateValue;
+
+  const defaultStartMs = Date.parse(`${isoDay}${VIETNAM_START_OF_WORKDAY_UTC_SUFFIX}`);
+  if (defaultStartMs > nowMs) {
+    return new Date(defaultStartMs).toISOString();
+  }
+
+  const leadMs = nowMs + START_LEAD_MS;
+  const slotMs = Math.ceil(leadMs / START_SLOT_MS) * START_SLOT_MS;
+  const lastStartMs = Date.parse(`${isoDay}${VIETNAM_LAST_START_UTC_SUFFIX}`);
+  const clampedMs = Math.min(slotMs, lastStartMs);
+  if (clampedMs > nowMs) {
+    return new Date(clampedMs).toISOString();
+  }
+
+  const endOfDayMs = Date.parse(`${isoDay}${VIETNAM_END_OF_DAY_UTC_SUFFIX}`);
+  if (nowMs + 1000 < endOfDayMs) {
+    return new Date(nowMs + 1000).toISOString();
+  }
+  return new Date(defaultStartMs).toISOString();
+}
+
+/** Chuyển ngày kết thúc (`YYYY-MM-DD` hoặc `dd/MM/yyyy`) thành 23:59:59 UTC+7 (`16:59:59Z`). */
+export function buildPlannedEndIso(dateValue: string): string {
+  const isoDay = parseVietnameseDateToIso(dateValue);
+  if (!isoDay) return dateValue;
+  return `${isoDay}${VIETNAM_END_OF_DAY_UTC_SUFFIX}`;
+}
+
+function validDateValidator(control: AbstractControl<string>): ValidationErrors | null {
+  const raw = (control.value ?? '').trim();
+  if (!raw) return null;
+  return parseVietnameseDateToIso(raw) ? null : { invalidDate: true };
+}
+
+function dateWindowValidator(control: AbstractControl): ValidationErrors | null {
+  const start = parseVietnameseDateToIso(String(control.get('plannedStart')?.value ?? ''));
+  const end = parseVietnameseDateToIso(String(control.get('plannedEnd')?.value ?? ''));
+  if (!start || !end) return null;
+  if (end < start) return { endBeforeStart: true };
+  const maxEnd = addCalendarDays(start, MAX_ASSESSMENT_WINDOW_DAYS);
+  if (maxEnd && end > maxEnd) return { endExceedsMaxRange: true };
+  return null;
+}
+
+function notInPastValidator(control: AbstractControl): ValidationErrors | null {
+  const start = parseVietnameseDateToIso(String(control.get('plannedStart')?.value ?? ''));
+  if (!start) return null;
+  return start < toVietnamIsoDate(new Date()) ? { startInPast: true } : null;
+}
+
+function startDateWithin7DaysValidator(
+  getEditAssessment?: () => PreMissionAssessment | null,
+): (control: AbstractControl) => ValidationErrors | null {
+  return (control: AbstractControl): ValidationErrors | null => {
+    const raw = (control.value ?? '').trim();
+    if (!raw) return null;
+    const start = parseVietnameseDateToIso(raw);
+    if (!start) return null;
+    const today = toVietnamIsoDate(new Date());
+    const defaultMax = addCalendarDays(today, MAX_ASSESSMENT_WINDOW_DAYS);
+    const edit = getEditAssessment?.();
+    const editOrigStart = edit ? toVietnamIsoDate(edit.plannedStart) : '';
+    const effectiveMax =
+      editOrigStart && defaultMax && editOrigStart > defaultMax
+        ? addCalendarDays(editOrigStart, MAX_ASSESSMENT_WINDOW_DAYS)
+        : defaultMax;
+    if (start < today || (effectiveMax && start > effectiveMax)) {
+      return { startDateOutOfRange: true };
+    }
+    return null;
+  };
+}
+
+/**
+ * Lập hoặc chỉnh sửa hồ sơ đánh giá tiền khả thi (MF01): chọn khu vực, cột điện và ngày bay dự kiến.
+ * Tạo mới gửi `POST /pre-mission-assessments`; chỉnh sửa gửi `POST /pre-mission-assessments/{id}/re-evaluate`.
  */
 @Component({
   selector: 'app-assessment-create',
-  imports: [FeedbackToast, ReactiveFormsModule, RouterLink],
+  imports: [FeedbackToast, ReactiveFormsModule, RouterLink, DateInput],
   templateUrl: './assessment-create.html',
   styleUrl: './assessment-create.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -85,6 +187,7 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
   private appliedMapMode: LocalMapMode = 'pmtiles';
   private resizeObserver: ResizeObserver | null = null;
   private mapTimers: ReturnType<typeof setTimeout>[] = [];
+  private towersSub: Subscription | null = null;
 
   protected readonly currentMapType = signal<LocalMapMode>('pmtiles');
   protected readonly draggedIndex = signal<number | null>(null);
@@ -99,6 +202,8 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
   protected readonly towers = signal<readonly AssessmentTowerOption[]>([]);
   protected readonly selectedTowerIds = signal<readonly string[]>([]);
   protected readonly towerSearch = signal('');
+  protected readonly minDate = toVietnamIsoDate(new Date());
+  protected readonly maxDate = addCalendarDays(this.minDate, MAX_ASSESSMENT_WINDOW_DAYS);
 
   /**
    * Khóa idempotency: giữ nguyên khi gửi lại cùng nội dung (tránh tạo trùng hồ sơ), đổi khóa mới khi vùng, khung giờ
@@ -106,17 +211,26 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
    */
   private readonly idempotency = new IdempotencyKeyTracker();
 
+  private readonly defaultDate = defaultAssessmentDate();
+
   protected readonly form = this.fb.nonNullable.group(
     {
       regionId: ['', [Validators.required]],
-      plannedStart: [formatDatetimeLocal(new Date(Date.now() + 60 * 60 * 1000)), [Validators.required]],
-      plannedEnd: [formatDatetimeLocal(new Date(Date.now() + 4 * 60 * 60 * 1000)), [Validators.required]],
+      plannedStart: [
+        this.defaultDate,
+        [
+          Validators.required,
+          validDateValidator,
+          startDateWithin7DaysValidator(() => this.editAssessment()),
+        ],
+      ],
+      plannedEnd: [this.defaultDate, [Validators.required, validDateValidator]],
       inspectorCount: [1, Validators.pattern(/^\d+$/)],
       analystCount: [1, Validators.pattern(/^\d+$/)],
       technicianCount: [1, Validators.pattern(/^\d+$/)],
       maxDronesLimit: [1, Validators.pattern(/^\d+$/)],
     },
-    { validators: this.editId ? [] : [dateWindowValidator, notInPastValidator] },
+    { validators: [dateWindowValidator, notInPastValidator] },
   );
 
   private readonly formValue = toSignal(this.form.valueChanges, { initialValue: this.form.getRawValue() });
@@ -131,12 +245,20 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
   });
 
   protected readonly selectedRegion = computed(() => {
-    const id = this.editAssessment()?.regionId ?? this.formValue().regionId;
+    const id = this.formValue().regionId || this.editAssessment()?.regionId || '';
     return this.regions().find((r) => r.id === id) ?? null;
   });
 
   protected readonly plannedStartValue = computed(() => this.formValue().plannedStart ?? '');
   protected readonly plannedEndValue = computed(() => this.formValue().plannedEnd ?? '');
+  protected readonly minEndDate = computed(() => {
+    const start = parseVietnameseDateToIso(this.plannedStartValue());
+    return start && start > this.minDate ? start : this.minDate;
+  });
+  protected readonly maxEndDate = computed(() => {
+    const base = this.minEndDate();
+    return base ? addCalendarDays(base, MAX_ASSESSMENT_WINDOW_DAYS) : '';
+  });
 
   protected readonly filteredTowers = computed(() => {
     const q = this.towerSearch().trim().toLowerCase();
@@ -153,6 +275,21 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
   });
 
   constructor() {
+    // Khi thay đổi ngày bắt đầu, tự động co ngày kết thúc vào trong khoảng [ngày bắt đầu, +7 ngày].
+    this.form.controls.plannedStart.valueChanges
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((rawStart) => {
+        const start = parseVietnameseDateToIso(rawStart);
+        const end = parseVietnameseDateToIso(this.form.controls.plannedEnd.value);
+        if (!start || !end) return;
+        const maxEnd = addCalendarDays(start, MAX_ASSESSMENT_WINDOW_DAYS);
+        if (end < start) {
+          this.form.controls.plannedEnd.setValue(start);
+        } else if (maxEnd && end > maxEnd) {
+          this.form.controls.plannedEnd.setValue(maxEnd);
+        }
+      });
+
     this.api
       .getRegions()
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -162,7 +299,6 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
       });
 
     if (this.editId) {
-      this.form.controls.regionId.disable();
       if (isValidGuid(this.editId)) this.prefillFromAssessment(this.editId);
       else this.error.set('Mã hồ sơ đánh giá không hợp lệ.');
       return;
@@ -185,6 +321,7 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.towersSub?.unsubscribe();
     this.cleanupMap();
   }
 
@@ -192,6 +329,7 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
     const regionId = (event.target as HTMLSelectElement).value;
     this.form.controls.regionId.setValue(regionId);
     this.form.controls.regionId.markAsTouched();
+    this.towerSearch.set('');
     this.selectedTowerIds.set([]);
     this.loadTowers(regionId);
   }
@@ -210,7 +348,6 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
   }
 
   protected toggleTower(id: string): void {
-    if (this.editId) return;
     this.selectedTowerIds.update((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
     this.renderMap(false);
   }
@@ -268,7 +405,6 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
   }
 
   protected onDrop(targetIndex: number, event: DragEvent): void {
-    if (this.editId) return;
     event.preventDefault();
     const sourceIndex = this.draggedIndex();
     this.draggedIndex.set(null);
@@ -314,20 +450,19 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
     for (const field of QUOTA_FIELDS) this.normalizeQuota(field);
     if (this.form.invalid) {
       this.form.markAllAsTouched();
-      this.showSubmitError('Vui lòng kiểm tra lại khung giờ và định mức nhân sự, UAV.');
+      this.showSubmitError('Vui lòng kiểm tra lại khu vực, ngày bay dự kiến và định mức nhân sự, UAV.');
       return;
     }
     const towerIds = [...this.selectedTowerIds()];
-    if (!this.editId && !towerIds.length) {
+    if (!towerIds.length) {
       this.showSubmitError('Vui lòng chọn ít nhất một cột điện trong phạm vi đánh giá.');
       return;
     }
     const raw = this.form.getRawValue();
-    // `datetime-local` values are local time; the API sends them as ISO-8601 UTC (`toISOString()`, with `Z`).
     const scope = {
       regionId: raw.regionId,
-      plannedStart: raw.plannedStart,
-      plannedEnd: raw.plannedEnd,
+      plannedStart: buildPlannedStartIso(raw.plannedStart),
+      plannedEnd: buildPlannedEndIso(raw.plannedEnd),
       towerIds,
       inspectorCount: raw.inspectorCount,
       analystCount: raw.analystCount,
@@ -338,12 +473,7 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
     const toastAction = this.editId ? 'assessment-reeval' : 'assessment-create';
     this.toast.suppressTag(toastActionKey(toastAction, this.editId), 30_000);
     const request = this.editId
-      ? this.api.reEvaluate(this.editId, {
-          inspectorCount: raw.inspectorCount,
-          analystCount: raw.analystCount,
-          technicianCount: raw.technicianCount,
-          maxDronesLimit: raw.maxDronesLimit,
-        })
+      ? this.api.reEvaluate(this.editId, scope)
       : this.api.create({ ...scope, idempotencyKey: this.idempotency.keyFor(scope) });
     request
       .pipe(
@@ -403,13 +533,16 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
   }
 
   private loadTowers(regionId: string, preselect: readonly string[] = []): void {
+    this.towersSub?.unsubscribe();
+    this.towersSub = null;
     this.towers.set([]);
     if (!regionId) {
+      this.loadingTowers.set(false);
       this.renderMap(true);
       return;
     }
     this.loadingTowers.set(true);
-    this.api
+    this.towersSub = this.api
       .getRegionTowers(regionId)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
@@ -432,7 +565,7 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
       });
   }
 
-  /** Tạo lại hồ sơ từ một hồ sơ cũ (ví dụ hồ sơ đã hết hạn): kế thừa khu vực và danh sách cột. */
+  /** Nạp lại dữ liệu từ hồ sơ cũ khi chỉnh sửa hoặc sao chép phạm vi. */
   private prefillFromAssessment(id: string): void {
     this.api
       .get(id)
@@ -447,12 +580,10 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
             }
             this.editAssessment.set(a);
             this.form.patchValue({
-              plannedStart: formatDatetimeLocal(new Date(a.plannedStart)),
-              plannedEnd: formatDatetimeLocal(new Date(a.plannedEnd)),
-              maxDronesLimit: a.maxDronesLimit ?? 1,
+              plannedStart: toVietnamIsoDate(a.plannedStart),
+              plannedEnd: toVietnamIsoDate(a.plannedEnd),
+              maxDronesLimit: positiveQuota(a.maxDronesLimit),
             });
-            this.form.controls.plannedStart.disable();
-            this.form.controls.plannedEnd.disable();
           }
           this.form.controls.regionId.setValue(a.regionId);
           if (typeof a.inspectorCount === 'number' && a.inspectorCount >= 1) {
@@ -464,10 +595,10 @@ export class AssessmentCreate implements AfterViewInit, OnDestroy {
           if (typeof a.technicianCount === 'number' && a.technicianCount >= 1) {
             this.form.controls.technicianCount.setValue(a.technicianCount);
           }
-          this.loadTowers(
-            a.regionId,
-            a.towers.map((t) => t.towerId),
-          );
+          const orderedTowerIds = [...a.towers]
+            .sort((left, right) => left.sequence - right.sequence)
+            .map((t) => t.towerId);
+          this.loadTowers(a.regionId, orderedTowerIds);
         },
         error: (err: unknown) => this.error.set(describeHttpError(err, 'Không thể tải hồ sơ đánh giá.')),
       });

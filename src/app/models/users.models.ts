@@ -10,6 +10,7 @@ export interface UserRecord extends BaseAuditableEntity {
   readonly email: string;
   readonly phone?: string;
   readonly role: UserRole | 'Unknown';
+  readonly roles?: readonly (UserRole | 'Unknown')[];
   readonly status: UserStatus;
   readonly createdAt?: string;
   readonly updatedAt?: string | null;
@@ -23,6 +24,12 @@ export interface CreateUserRequest {
   readonly phone?: string;
   readonly role: UserRole;
   readonly password?: string;
+}
+
+export interface CreatedUserResponse {
+  readonly user: UserRecord;
+  readonly username?: string;
+  readonly temporaryPassword?: string;
 }
 
 /** A region in a user's default geographic scope (UserGeographicScopeRegionDto). */

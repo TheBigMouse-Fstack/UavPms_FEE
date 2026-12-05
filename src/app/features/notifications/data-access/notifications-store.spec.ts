@@ -188,6 +188,48 @@ describe('NotificationsStore & NotificationsRealtime (C-05)', () => {
     expect(invokeSpy).toHaveBeenCalledWith('JoinGroup', 'assessments');
   });
 
+  it('forwards MissionReminderSent to the global notification store', async () => {
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const fakeHub: Partial<HubConnection> = {
+      state: HubConnectionState.Connected,
+      start: vi.fn().mockResolvedValue(undefined),
+      stop: vi.fn().mockResolvedValue(undefined),
+      invoke: vi.fn().mockResolvedValue(undefined),
+      on: vi.fn((eventName: string, handler: (payload: unknown) => void) => {
+        handlers.set(eventName, handler);
+      }),
+      onreconnecting: vi.fn(),
+      onclose: vi.fn(),
+      onreconnected: vi.fn(),
+    };
+    vi.spyOn(HubConnectionBuilder.prototype, 'build').mockReturnValue(fakeHub as HubConnection);
+
+    const lifecycleTypes: string[] = [];
+    realtime.missionEvents$.subscribe((event) => lifecycleTypes.push(event.type));
+    realtime.connect();
+    await Promise.resolve();
+
+    handlers.get('MissionReminderSent')?.({
+      eventId: 'reminder-1',
+      missionId: 'mission-1',
+      message: 'Quản lý yêu cầu bạn xác nhận tiếp nhận nhiệm vụ.',
+      timestamp: '2026-12-05T08:00:00Z',
+    });
+
+    expect(lifecycleTypes).toEqual(['REMINDER']);
+    expect(store.notifications()).toEqual([
+      expect.objectContaining({
+        id: 'reminder-1',
+        type: 'MISSION_REMINDER',
+        referenceType: 'Mission',
+        referenceId: 'mission-1',
+        body: 'Quản lý yêu cầu bạn xác nhận tiếp nhận nhiệm vụ.',
+        isRead: false,
+      }),
+    ]);
+    expect(toast.toasts().length).toBe(1);
+  });
+
   it('surfaces real HTTP 403 error from load() instead of swallowing', () => {
     getHistoryMock.mockReturnValueOnce(
       throwError(() => new HttpErrorResponse({ status: 403, statusText: 'Forbidden' })),

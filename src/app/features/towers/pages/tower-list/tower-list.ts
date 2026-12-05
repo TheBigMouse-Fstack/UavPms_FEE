@@ -8,7 +8,6 @@ import { Auth } from '../../../../core/auth/auth';
 import { ToastService } from '../../../../core/toast/toast.service';
 import { RegionLookup, TowerPage, TowerSummary, TowerUpsertRequest } from '../../../../models/assets.models';
 import { Pagination } from '../../../../shared/components/pagination/pagination';
-import { ConfirmDialog } from '../../../../shared/components/confirm-dialog/confirm-dialog';
 import { TowerFormDialog } from '../../components/tower-form-dialog/tower-form-dialog';
 import { RegionsApi } from '../../data-access/regions-api';
 import {
@@ -33,7 +32,7 @@ interface CachedTowerPage {
 
 @Component({
   selector: 'app-tower-list',
-  imports: [FeedbackToast, DecimalPipe, RouterLink, Pagination, TowerFormDialog, ConfirmDialog],
+  imports: [FeedbackToast, DecimalPipe, RouterLink, Pagination, TowerFormDialog],
   templateUrl: './tower-list.html',
   styleUrl: './tower-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -72,9 +71,6 @@ export class TowerList implements OnDestroy {
   protected readonly saving = signal(false);
   protected readonly formError = signal('');
 
-  protected readonly deleting = signal<TowerSummary | null>(null);
-  protected readonly deleteBusy = signal(false);
-  protected readonly deleteError = signal('');
   protected readonly importing = signal(false);
   protected readonly importParsing = signal(false);
   protected readonly importPreviewOpen = signal(false);
@@ -285,28 +281,6 @@ export class TowerList implements OnDestroy {
       },
       error: (error: unknown) =>
         this.formError.set(apiErrorMessage(error, current ? 'Không thể cập nhật cột điện.' : 'Không thể tạo cột điện.')),
-    });
-  }
-
-  protected askDelete(tower: TowerSummary): void {
-    this.deleteError.set('');
-    this.deleting.set(tower);
-  }
-
-  protected confirmDelete(): void {
-    const tower = this.deleting();
-    if (!tower) return;
-    this.deleteBusy.set(true);
-    this.deleteError.set('');
-    this.api.delete(tower.id).pipe(takeUntilDestroyed(this.destroyRef), finalize(() => this.deleteBusy.set(false))).subscribe({
-      next: () => {
-        this.deleting.set(null);
-        this.toast.success('Đã xóa cột điện thành công.');
-        this.pageCache.clear();
-        const onlyRowOnPage = this.result().items.length === 1 && this.page() > 1;
-        this.load(onlyRowOnPage ? this.page() - 1 : this.page(), { forceRefresh: true });
-      },
-      error: (error: unknown) => this.deleteError.set(apiErrorMessage(error, 'Không thể xóa cột điện.')),
     });
   }
 

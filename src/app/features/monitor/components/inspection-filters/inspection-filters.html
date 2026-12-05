@@ -22,13 +22,13 @@
       <option value="clear">Bình thường (Không sự cố)</option>
     </select>
   </label>
-  <label>
+  <label for="filter-from-date">
     <span>Từ ngày</span>
-    <input type="date" formControlName="fromDate" />
+    <app-date-input inputId="filter-from-date" ariaLabel="Từ ngày" formControlName="fromDate" />
   </label>
-  <label>
+  <label for="filter-to-date">
     <span>Đến ngày</span>
-    <input type="date" formControlName="toDate" />
+    <app-date-input inputId="filter-to-date" ariaLabel="Đến ngày" formControlName="toDate" />
   </label>
   <p id="inspection-mission-hint" class="hint">
     Chọn nhiệm vụ từ danh sách gợi ý (hoặc dán ID nhiệm vụ) để lọc toàn bộ lịch sử. Nội dung khác chỉ lọc theo tên nhiệm vụ trên trang đang xem.

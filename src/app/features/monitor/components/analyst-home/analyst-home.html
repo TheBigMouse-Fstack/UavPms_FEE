@@ -46,28 +46,38 @@
         } @else if (pending.error() && !pending.value()) {
           <app-data-state kind="error" [message]="pending.error() || ''" (retry)="pending.refresh()" />
         } @else if (pendingItems().length) {
-          <ul class="item-list">
-            @for (item of pendingItems(); track item.id) {
-              <li class="item">
-                <div class="item-body">
-                  <p class="item-title">
-                    <span>{{ item.categoryName || 'Chưa phân loại' }}</span>
-                    @if (item.isEmergency) {
-                      <span class="badge tone-danger">Khẩn cấp</span>
-                    }
-                  </p>
-                  <p class="item-meta">
-                    <span>Cột: {{ item.towerCode || 'Chưa gán cột' }}</span>
-                    @if (item.missionName) {
-                      <span>Nhiệm vụ: {{ item.missionName }}</span>
-                    }
-                    <span>Phát hiện lúc {{ item.createdAt | date: 'dd/MM/yyyy HH:mm' }}</span>
-                  </p>
-                </div>
-                <a class="action-link" [routerLink]="['/ai-review', item.id]" [attr.aria-label]="'Duyệt ngay phát hiện ' + (item.categoryName || '')">Duyệt ngay</a>
-              </li>
-            }
-          </ul>
+          <div class="table-scroll">
+            <table class="app-data-table">
+              <caption class="sr-only">Phát hiện AI chờ duyệt</caption>
+              <thead>
+                <tr>
+                  <th>Loại sự cố</th>
+                  <th>Cột điện</th>
+                  <th>Nhiệm vụ</th>
+                  <th>Phát hiện lúc</th>
+                  <th class="col-center">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of pendingItems(); track item.id) {
+                  <tr class="item">
+                    <td>
+                      <span class="table-title">{{ item.categoryName || 'Chưa phân loại' }}</span>
+                      @if (item.isEmergency) {
+                        <span class="inline-note tone-danger">Khẩn cấp</span>
+                      }
+                    </td>
+                    <td>{{ item.towerCode || 'Chưa gán cột' }}</td>
+                    <td>{{ item.missionName || '—' }}</td>
+                    <td class="tabular-nums">{{ item.createdAt | date: 'dd/MM/yyyy HH:mm' }}</td>
+                    <td class="col-center">
+                      <a class="app-btn-action action-link" [routerLink]="['/ai-review', item.id]" [attr.aria-label]="'Duyệt ngay phát hiện ' + (item.categoryName || '')">Duyệt ngay</a>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
           @if (pendingTotal() > pendingItems().length) {
             <p class="panel-empty">
               Còn {{ pendingTotal() - pendingItems().length }} phát hiện khác. <a routerLink="/ai-review">Mở danh sách duyệt</a>
@@ -94,30 +104,43 @@
         } @else if (!myMissionsPreview().length) {
           <p class="panel-empty">Bạn chưa được phân công nhiệm vụ nào.</p>
         } @else {
-          <ul class="item-list">
-            @for (mission of myMissionsPreview(); track mission.id) {
-              <li class="item">
-                <div class="item-body">
-                  <p class="item-title">
-                    {{ mission.title || mission.missionCode || 'Nhiệm vụ' }}
-                    <span [class]="'badge tone-' + statusTone(mission.status)">{{ statusLabel(mission.status) }}</span>
-                  </p>
-                  <p class="item-meta">
-                    @if (mission.missionCode) {
-                      <span class="code">{{ mission.missionCode }}</span>
-                    }
-                    @if (mission.regionName) {
-                      <span>Khu vực: {{ mission.regionName }}</span>
-                    }
-                    @if (missionPlannedAt(mission); as planned) {
-                      <span>Kế hoạch: {{ planned | date: 'dd/MM/yyyy HH:mm' }}</span>
-                    }
-                  </p>
-                </div>
-                <a class="action-link secondary" [routerLink]="missionLink(mission)">Chi tiết</a>
-              </li>
-            }
-          </ul>
+          <div class="table-scroll">
+            <table class="app-data-table">
+              <caption class="sr-only">Nhiệm vụ của tôi</caption>
+              <thead>
+                <tr>
+                  <th>Mã nhiệm vụ</th>
+                  <th>Tên nhiệm vụ</th>
+                  <th>Khu vực</th>
+                  <th>Kế hoạch</th>
+                  <th>Trạng thái</th>
+                  <th class="col-center">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (mission of myMissionsPreview(); track mission.id) {
+                  <tr class="item">
+                    <td class="table-code">{{ mission.missionCode || '—' }}</td>
+                    <td class="table-title">{{ mission.title || mission.missionCode || 'Nhiệm vụ' }}</td>
+                    <td>{{ mission.regionName || '—' }}</td>
+                    <td class="tabular-nums">
+                      @if (missionPlannedAt(mission); as planned) {
+                        {{ planned | date: 'dd/MM/yyyy HH:mm' }}
+                      } @else {
+                        <span>—</span>
+                      }
+                    </td>
+                    <td>
+                      <span [class]="'mission-status-text ' + statusClass(mission.status)">{{ statusLabel(mission.status) }}</span>
+                    </td>
+                    <td class="col-center">
+                      <a class="app-btn-action action-link secondary" [routerLink]="missionLink(mission)">Chi tiết</a>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
           @if (myMissionsTotal() > myMissionsPreview().length) {
             <p class="panel-empty">
               Còn {{ myMissionsTotal() - myMissionsPreview().length }} nhiệm vụ khác.

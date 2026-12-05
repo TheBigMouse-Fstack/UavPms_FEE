@@ -3,7 +3,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@a
 import { RouterLink } from '@angular/router';
 import { Mission, missionStatusLabel, normalizeMissionStatus } from '../../../../models/missions.models';
 import { DataState } from '../../../../shared/components/data-state/data-state';
-import { statusTone } from '../../../../shared/status/status';
+import { statusColorClass } from '../../../../shared/status/status';
 import { AnomalyApi } from '../../../analyst-review/data-access/anomaly-api';
 import { MonitorApi } from '../../data-access/monitor-api';
 import { fieldMissionLink, pollFieldMissions } from '../../data-access/field-dashboard';
@@ -82,9 +82,17 @@ export class AnalystHome {
       .slice(0, ANALYST_MISSION_PREVIEW),
   );
 
-  protected readonly statusLabel = missionStatusLabel;
-  protected readonly statusTone = statusTone;
   protected readonly missionLink = fieldMissionLink;
+
+  protected statusLabel(status: string): string {
+    const normalized = normalizeMissionStatus(status);
+    if (normalized === 'Completed') return 'Hoàn thành';
+    return missionStatusLabel(normalized);
+  }
+
+  protected statusClass(status: string): string {
+    return statusColorClass(normalizeMissionStatus(status));
+  }
 
   protected missionPlannedAt(mission: Mission): string | null {
     return mission.plannedStart ?? mission.scheduledStartAt ?? null;

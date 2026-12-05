@@ -44,6 +44,7 @@ export interface MaintenanceAnomalyRef {
   readonly boundingBox?: MaintenanceBoundingBox;
   readonly analystNotes?: string;
   readonly validatedAt?: string;
+  readonly missionTechnicianIds?: readonly string[];
 }
 
 export interface MaintenanceProof extends BaseAuditableEntity {
@@ -97,6 +98,7 @@ export interface MaintenanceTicket extends BaseAuditableEntity {
   readonly technician?: MaintenancePerson;
   readonly proofs: readonly MaintenanceProof[];
   readonly materials: readonly MaterialLog[];
+  readonly missionTechnicianIds?: readonly string[];
 }
 
 /** `pageIndex` is 0-based, as in the backend. */
@@ -112,6 +114,13 @@ export interface MaintenanceTicketFilters {
   readonly pageSize: number;
   readonly status?: TicketStatus | '';
   readonly priority?: TicketPriority | '';
+  readonly search?: string;
+}
+
+export interface TechnicianRegionRef {
+  readonly id?: string;
+  readonly regionId?: string;
+  readonly name?: string;
 }
 
 export interface TechnicianSummary {
@@ -119,6 +128,10 @@ export interface TechnicianSummary {
   readonly fullName: string;
   readonly email: string;
   readonly activeTicketCount: number;
+  readonly regionId?: string;
+  readonly facilityId?: string;
+  readonly regionIds?: readonly string[];
+  readonly regions?: readonly TechnicianRegionRef[];
 }
 
 export interface AssignTechnicianRequest {
