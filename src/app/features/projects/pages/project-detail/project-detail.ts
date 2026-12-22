@@ -152,6 +152,23 @@ export class ProjectDetail {
       || (project.missionProgressPercent ?? 0) < FULL_PROGRESS_PERCENT;
   });
 
+  /**
+   * Tiến độ tính theo nhiệm vụ (D-32): dưới 100% là đóng sớm. Đủ 100% mà BE vẫn đòi lý do
+   * nghĩa là có nhiệm vụ đã điều phối bị hủy, phạm vi thực tế nhỏ hơn kế hoạch.
+   */
+  private readonly progressComplete = computed(
+    () => (this.detail()?.project.missionProgressPercent ?? 0) >= FULL_PROGRESS_PERCENT,
+  );
+  protected readonly closeDialogMessage = computed(() => {
+    if (!this.needsEarlyCloseReason()) return 'Đợt kiểm tra đã hoàn thành đủ nhiệm vụ. Xác nhận đóng đợt.';
+    if (this.progressComplete()) {
+      return 'Các nhiệm vụ hợp lệ đã hoàn thành 100%, nhưng đợt có nhiệm vụ đã điều phối bị hủy nên phạm vi thực tế ít hơn kế hoạch. Vui lòng nhập lý do thu hẹp phạm vi.';
+    }
+    return 'Đợt kiểm tra chưa hoàn thành 100% nhiệm vụ hợp lệ. Vui lòng nhập lý do đóng sớm.';
+  });
+  protected readonly closeReasonLabel = computed(() =>
+    this.progressComplete() ? 'Lý do thu hẹp phạm vi' : 'Lý do đóng sớm',
+  );
   protected readonly filteredTowers = computed<readonly ProjectTower[]>(() => {
     const towers = this.detail()?.towers ?? [];
     const query = this.towerSearch().trim().toLowerCase();

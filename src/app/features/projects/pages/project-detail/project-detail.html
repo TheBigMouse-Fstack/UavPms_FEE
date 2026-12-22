@@ -298,8 +298,8 @@
   @if (pendingAction() === 'complete') {
     <app-project-reason-dialog
       title="Đóng đợt kiểm tra"
-      [message]="needsEarlyCloseReason() ? 'Đợt kiểm tra chưa hoàn thành 100% nhiệm vụ hợp lệ hoặc còn phạm vi chưa bay. Vui lòng nhập lý do đóng sớm.' : 'Đóng đợt kiểm tra đã hoàn thành đủ nhiệm vụ.'"
-      reasonLabel="Lý do đóng sớm"
+      [message]="closeDialogMessage()"
+      [reasonLabel]="closeReasonLabel()"
       confirmLabel="Đóng đợt kiểm tra"
       [reasonRequired]="needsEarlyCloseReason()"
       [busy]="actionBusy()"
